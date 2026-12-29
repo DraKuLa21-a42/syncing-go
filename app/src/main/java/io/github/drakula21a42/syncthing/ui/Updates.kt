@@ -14,7 +14,7 @@ import io.github.drakula21a42.syncthing.Updater
 import io.github.drakula21a42.syncthing.formatBytes
 import kotlinx.coroutines.launch
 
-private const val ICON = R.drawable.ic_update
+private val ICON = R.drawable.ic_update
 
 /** Рядок оновлення. На головному екрані видно лише тоді, коли є що робити. */
 @Composable
