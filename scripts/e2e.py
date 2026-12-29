@@ -77,7 +77,7 @@ def tap(text, exact=True):
             time.sleep(1.2)
             return
         if attempt >= 2:
-            adb("shell", "input", "swipe", "500", "1500", "500", "900", "300")
+            adb("shell", "input", "swipe", "500", "1000", "500", "500", "300")
         time.sleep(1)
     raise RuntimeError(f"немає кнопки «{text}»")
 
@@ -86,8 +86,12 @@ def write(field, value):
     tap(field)
     adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
     adb("shell", "input", "text", value)
-    adb("shell", "input", "keyevent", "111")
-    time.sleep(1)
+    # Клавіатура може з'явитися із запізненням, тому закриваємо її, доки не зникне.
+    for _ in range(5):
+        time.sleep(1)
+        if "mInputShown=true" not in adb("shell", "dumpsys", "input_method"):
+            break
+        adb("shell", "input", "keyevent", "111")
 
 
 def shot(name):
