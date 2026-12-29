@@ -305,8 +305,7 @@ def main():
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     see("Усе синхронізовано", 60)
     tap("Налаштування")
-    for _ in range(3):
-        scroll()
+    scroll()
     see("Встановлено останню версію")
     shot("13-updated")
 
