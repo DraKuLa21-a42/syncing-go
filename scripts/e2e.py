@@ -266,6 +266,7 @@ def main():
     tap("Папки")
     adb("logcat", "-c")
     see("Оновити до 0.2.999999")
+    shot("12a-update")
     tap("Оновити до 0.2.999999")
     wait("нову версію встановлено", lambda: "versionCode=999999" in adb("shell", "dumpsys", "package", PKG), 90)
     wait("ядро піднялося після оновлення", lambda: "API готовий" in log(), 60)
@@ -273,6 +274,8 @@ def main():
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     see("Усе синхронізовано", 60)
     tap("Налаштування")
+    for _ in range(3):
+        adb("shell", "input", "swipe", "500", "1000", "500", "400", "300")
     see("Новіших версій не знайдено")
     shot("13-updated")
 
