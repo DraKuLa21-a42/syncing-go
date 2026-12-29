@@ -60,10 +60,15 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           mkdir out
-          for abi in arm64-v8a x86_64; do
-            ./gradlew --no-daemon :app:assembleRelease -Pabi=$abi
-            cp app/build/outputs/apk/release/app-release.apk "out/$abi.apk"
-          done
+          build() { # файл, параметри Gradle
+            ./gradlew --no-daemon :app:assembleRelease "${@:2}"
+            cp app/build/outputs/apk/release/app-release.apk "out/$1.apk"
+          }
+          build arm64-v8a -Pabi=arm64-v8a
+          # Тестові збірки не підписуємо справжнім ключем. Друга потрібна, щоб перевірити оновлення.
+          unset KEYSTORE_FILE KEYSTORE_PASSWORD
+          build x86_64 -Pabi=x86_64 -PupdateUrl=http://10.0.2.2:8099/latest.json
+          BUILD_NUMBER=999999 build update -Pabi=x86_64 -PupdateUrl=http://10.0.2.2:8099/latest.json
           ls -l out
           unzip -l out/arm64-v8a.apk | grep '\.so$'
       - uses: actions/upload-artifact@v7
@@ -98,7 +103,7 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: python3 scripts/e2e.py out/x86_64.apk "$RUNNER_TEMP/syncthing/syncthing"
+          script: python3 scripts/e2e.py out/x86_64.apk out/update.apk "$RUNNER_TEMP/syncthing/syncthing"
 
   release:
     needs: [build, test]

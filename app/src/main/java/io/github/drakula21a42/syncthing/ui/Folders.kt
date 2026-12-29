@@ -68,6 +68,7 @@ fun FoldersTab(model: AppViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasAccess = Environment.isExternalStorageManager() }
 
     Overview(state, data)
+    UpdateBanner(model)
 
     if (!hasAccess) {
         Group {

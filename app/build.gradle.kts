@@ -5,6 +5,9 @@ plugins {
 }
 
 val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
+// Перевірка в емуляторі підставляє локальний сервер замість GitHub.
+val updateUrl = findProperty("updateUrl") as String?
+    ?: "https://api.github.com/repos/DraKuLa21-a42/syncthing-android-client/releases/latest"
 val keystorePath: String? = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
 
 android {
@@ -17,6 +20,8 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "0.2.$buildNumber"
+        buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
+        manifestPlaceholders["cleartext"] = updateUrl.startsWith("http://")
         // Телефонам потрібен лише arm64; x86_64 збирається для перевірки в емуляторі.
         ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
     }
@@ -44,7 +49,10 @@ android {
     // нативних бібліотек, тому воно має бути розпаковане під час встановлення.
     packaging { jniLibs { useLegacyPackaging = true } }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

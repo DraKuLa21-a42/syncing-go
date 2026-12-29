@@ -138,6 +138,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Живе довше за екран, тому перехід на іншу вкладку не обриває завантаження. */
+    fun update(release: Release) {
+        viewModelScope.launch { Updater.install(getApplication(), release) }
+    }
+
     suspend fun <T> read(block: CoreApi.() -> T): T? =
         withContext(Dispatchers.IO) { runCatching { api.block() }.getOrNull() }
 

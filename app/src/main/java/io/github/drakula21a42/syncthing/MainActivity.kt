@@ -16,6 +16,16 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model: AppViewModel by viewModels()
 
+    override fun onStart() {
+        super.onStart()
+        Updater.uiVisible = true
+    }
+
+    override fun onStop() {
+        Updater.uiVisible = false
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -24,6 +34,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 if (Settings.of(this@MainActivity).enabled.flow.value) CoreService.launch(this@MainActivity)
+                launch { Updater.checkIfStale(this@MainActivity) }
                 // Нове опитування одразу після зміни стану ядра, а не через дві секунди.
                 Core.state.collectLatest { model.poll() }
             }

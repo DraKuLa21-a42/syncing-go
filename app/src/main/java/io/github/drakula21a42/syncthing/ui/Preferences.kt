@@ -64,6 +64,7 @@ fun PreferencesTab(model: AppViewModel) {
             )
         }
     }
+    UpdateSettings(model)
     Group("Про застосунок") {
         Line("Журнал ядра", "Знадобиться, якщо щось не працює", onClick = { model.open(Screen.Journal) })
         val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }

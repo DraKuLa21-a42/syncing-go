@@ -61,6 +61,7 @@ class CoreService : Service() {
         }
         if (supervisor == null) {
             supervisor = scope.launch { supervise() }
+            scope.launch { Updater.watch(this@CoreService) }
             scope.launch {
                 Core.state.map(::describe).distinctUntilChanged().collect {
                     if (!stopping) {

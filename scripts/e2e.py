@@ -4,10 +4,10 @@
 Усе робиться через інтерфейс, як робив би користувач: додати пристрій, вибрати
 папки месенджерів, дочекатися файлів на «сервері».
 """
-import base64, json, os, re, shutil, socket, subprocess, sys, tempfile, time, unicodedata
+import base64, functools, hashlib, http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, unicodedata
 import xml.etree.ElementTree as ET
 
-APK, SERVER = sys.argv[1], sys.argv[2]
+APK, UPDATE, SERVER = sys.argv[1:4]
 PKG = "io.github.drakula21a42.syncthing"
 HOME = tempfile.mkdtemp()
 server = None
@@ -118,7 +118,22 @@ def api(method, path, body=None):
     return json.loads(text) if text.strip() else None
 
 
+def serve_update():
+    """Локальна копія відповіді GitHub Releases із новішою версією."""
+    www = HOME + "/www"
+    os.makedirs(www)
+    shutil.copy(UPDATE, www + "/update.apk")
+    data = open(UPDATE, "rb").read()
+    json.dump({"tag_name": "v0.2.999999", "assets": [{
+        "name": "update.apk", "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+        "browser_download_url": "http://10.0.2.2:8099/update.apk"}]}, open(www + "/latest.json", "w"))
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=www)
+    httpd = http.server.ThreadingHTTPServer(("0.0.0.0", 8099), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+
 def main():
+    serve_update()
     env = dict(os.environ, HOME=HOME, STHOMEDIR=HOME + "/st", STNOBROWSER="1", STNOUPGRADE="1",
                STGUIADDRESS=f"unix://{HOME}/api", STGUIAPIKEY="test")
     server_log = open(HOME + "/log", "w")
@@ -135,6 +150,7 @@ def main():
         adb("shell", f"mkdir -p '{d}' && echo '{path}' > '/sdcard/{path}'")
     adb("shell", f"mkdir -p '{DOCS}' && echo doc > '{DOCS}/{DECOMPOSED}'")
     adb("shell", "appops", "set", "--uid", PKG, "MANAGE_EXTERNAL_STORAGE", "allow")
+    adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow")
     adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
@@ -245,6 +261,20 @@ def main():
     adb("shell", "cmd", "uimode", "night", "yes")
     time.sleep(3)
     shot("12-dark")
+
+    # Оновлення із застосунку: без діалогів, зі збереженням даних і автозапуском після.
+    tap("Папки")
+    adb("logcat", "-c")
+    see("Оновити до 0.2.999999")
+    tap("Оновити до 0.2.999999")
+    wait("нову версію встановлено", lambda: "versionCode=999999" in adb("shell", "dumpsys", "package", PKG), 90)
+    wait("ядро піднялося після оновлення", lambda: "API готовий" in log(), 60)
+    assert phone_id in log(), "після оновлення змінився ID пристрою"
+    adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+    see("Усе синхронізовано", 60)
+    tap("Налаштування")
+    see("Новіших версій не знайдено")
+    shot("13-updated")
 
     adb("reboot")
     time.sleep(10)

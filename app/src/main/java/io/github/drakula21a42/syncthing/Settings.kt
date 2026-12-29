@@ -35,6 +35,7 @@ class Settings private constructor(context: Context) {
     val wifiOnly = Toggle(prefs, "wifi_only", true)
     val chargingOnly = Toggle(prefs, "charging_only", false)
     val autostart = Toggle(prefs, "autostart", true)
+    val autoUpdate = Toggle(prefs, "auto_update", false)
 
     companion object {
         @Volatile private var instance: Settings? = null
