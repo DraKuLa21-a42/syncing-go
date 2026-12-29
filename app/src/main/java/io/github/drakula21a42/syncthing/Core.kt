@@ -1,7 +1,9 @@
 package io.github.drakula21a42.syncthing
 
 import android.content.Context
+import android.os.Build
 import android.os.Process
+import android.provider.Settings.Global
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,7 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 sealed interface CoreState {
     data object Stopped : CoreState
     data object Starting : CoreState
-    data class Running(val status: CoreApi.Status) : CoreState
+    data class Waiting(val blocker: Blocker) : CoreState
+    data class Running(val myId: String, val version: String) : CoreState
     data class Failed(val message: String) : CoreState
 }
 
@@ -46,6 +49,16 @@ object Core {
                 ),
             )
         }
+    }
+
+    /** Одноразові налаштування нового ядра: зрозуміле ім'я та жодної телеметрії. */
+    fun configureFirstRun(context: Context, api: CoreApi, myId: String) {
+        val name = api.devices().firstOrNull { it.id == myId }?.name
+        if (name == null || name == "localhost" || myId.startsWith(name)) {
+            val phoneName = Global.getString(context.contentResolver, Global.DEVICE_NAME)
+            api.setDeviceName(myId, phoneName?.ifBlank { null } ?: "${Build.MANUFACTURER} ${Build.MODEL}")
+        }
+        if (api.urAccepted() == 0) api.disableReporting()
     }
 
     /** Якщо система вбила застосунок, ядро могло лишитися жити й тримати базу. */

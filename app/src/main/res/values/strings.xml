@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Синхронізація</string>
+    <!-- Тексти сканера QR-кодів -->
+    <string name="zxing_app_name" tools:override="true">Сканер</string>
+    <string name="zxing_button_ok" tools:override="true">Гаразд</string>
+    <string name="zxing_msg_camera_framework_bug" tools:override="true">Камера недоступна. Перевір дозвіл на камеру або встав ID вручну.</string>
+    <string name="zxing_msg_default_status" tools:override="true">Наведи камеру на QR-код пристрою</string>
 </resources>

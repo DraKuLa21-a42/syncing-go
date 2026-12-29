@@ -19,6 +19,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -42,14 +44,16 @@ jobs:
           scripts/build-core.sh arm64
           scripts/build-core.sh amd64
       - name: Ключ підпису
+        id: key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Секрету KEYSTORE_BASE64 немає, APK підписано тимчасовим ключем"
+            echo "::warning::Секрету KEYSTORE_BASE64 немає, тому реліз не публікується"
           fi
       - name: Збірка APK
         env:
@@ -81,17 +85,25 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Сервер Syncthing для перевірки
+        run: |
+          v=$(cat SYNCTHING_VERSION)
+          mkdir "$RUNNER_TEMP/syncthing"
+          curl -fsSL "https://github.com/syncthing/syncthing/releases/download/$v/syncthing-linux-amd64-$v.tar.gz" |
+            tar xz --strip-components=1 -C "$RUNNER_TEMP/syncthing"
+          command -v convert || { sudo apt-get update -q && sudo apt-get install -qy imagemagick; }
       - name: Перевірка в емуляторі
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: scripts/smoke-test.sh out/x86_64.apk
+          script: python3 scripts/e2e.py out/x86_64.apk "$RUNNER_TEMP/syncthing/syncthing"
 
   release:
-    needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [build, test]
+    # Реліз без постійного ключа не можна оновити поверх, тому не публікуємо його.
+    if: needs.build.outputs.signed == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -105,7 +117,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="0.1.$BUILD_NUMBER"
+          v="0.2.$BUILD_NUMBER"
           mv out/arm64-v8a.apk "syncthing-client-$v.apk"
           gh release create "v$v" "syncthing-client-$v.apk" --target "$GITHUB_SHA" \
             --title "$v" --notes "Ядро Syncthing $(cat SYNCTHING_VERSION). $(git log -1 --format=%s)"

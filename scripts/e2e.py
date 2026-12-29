@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Наскрізна перевірка: застосунок в емуляторі синхронізується зі справжнім Syncthing на машині збірки.
+
+Усе робиться через інтерфейс, як робив би користувач: додати пристрій, вибрати
+папки месенджерів, дочекатися файлів на «сервері».
+"""
+import base64, json, os, re, shutil, socket, subprocess, sys, tempfile, time
+import xml.etree.ElementTree as ET
+
+APK, SERVER = sys.argv[1], sys.argv[2]
+PKG = "io.github.drakula21a42.syncthing"
+HOME = tempfile.mkdtemp()
+FILES = {
+    "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/a.jpg": True,
+    "Android/media/com.whatsapp/WhatsApp/Media/.Statuses/status.jpg": False,
+    "Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db": False,
+    "Pictures/Telegram/b.jpg": True,
+    "Pictures/Viber/c.jpg": True,
+}
+
+
+def adb(*args, check=True):
+    r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=120)
+    if check and r.returncode:
+        raise RuntimeError(f"adb {args}: {r.stdout}{r.stderr}")
+    return r.stdout
+
+
+def wait(what, check, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        value = check()
+        if value:
+            print("ГАРАЗД:", what, flush=True)
+            return value
+        time.sleep(1)
+    raise RuntimeError("не дочекався: " + what)
+
+
+def log():
+    return adb("logcat", "-d", "-s", "STClient")
+
+
+def nodes():
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
+    text = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+    try:
+        return [n.attrib for n in ET.fromstring(text[text.index("<"):]).iter("node")]
+    except (ET.ParseError, ValueError):
+        return []
+
+
+def find(text, exact=True):
+    for n in nodes():
+        for value in (n.get("text", ""), n.get("content-desc", "")):
+            if value and (value == text if exact else text in value):
+                x1, y1, x2, y2 = map(int, re.findall(r"\d+", n["bounds"]))
+                return (x1 + x2) // 2, (y1 + y2) // 2
+    return None
+
+
+def see(text, seconds=30, exact=False):
+    return wait(f"на екрані «{text}»", lambda: find(text, exact), seconds)
+
+
+def tap(text, exact=True):
+    for attempt in range(6):
+        spot = find(text, exact)
+        if spot:
+            adb("shell", "input", "tap", str(spot[0]), str(spot[1]))
+            time.sleep(1.2)
+            return
+        if attempt >= 2:
+            adb("shell", "input", "swipe", "500", "1500", "500", "900", "300")
+        time.sleep(1)
+    raise RuntimeError(f"немає кнопки «{text}»")
+
+
+def write(field, value):
+    tap(field)
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    adb("shell", "input", "text", value)
+    adb("shell", "input", "keyevent", "111")
+    time.sleep(1)
+
+
+def shot(name):
+    """Знімок екрана в журнал збірки, щоб вигляд можна було переглянути без телефона."""
+    png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout
+    jpg = subprocess.run(["convert", "png:-", "-resize", "420x", "-quality", "72", "jpg:-"], input=png, capture_output=True).stdout
+    data = base64.b64encode(jpg).decode()
+    for i in range(0, len(data), 4000):
+        print(f"SHOT {name} {data[i:i + 4000]}")
+    sys.stdout.flush()
+
+
+def api(method, path, body=None):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(HOME + "/api")
+        data = json.dumps(body).encode() if body is not None else b""
+        s.sendall(f"{method} {path} HTTP/1.0\r\nHost: localhost\r\nX-API-Key: test\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+        raw = b""
+        while chunk := s.recv(65536):
+            raw += chunk
+    head, _, text = raw.partition(b"\r\n\r\n")
+    if int(head.split()[1]) > 299:
+        raise RuntimeError(f"{path}: {raw}")
+    return json.loads(text) if text.strip() else None
+
+
+def main():
+    env = dict(os.environ, HOME=HOME, STHOMEDIR=HOME + "/st", STNOBROWSER="1", STNOUPGRADE="1",
+               STGUIADDRESS=f"unix://{HOME}/api", STGUIAPIKEY="test")
+    server_log = open(HOME + "/log", "w")
+    subprocess.Popen([SERVER, "serve"], env=env, stdout=server_log, stderr=server_log)
+    wait("сервер запущено", lambda: os.path.exists(HOME + "/api"))
+    time.sleep(2)
+    server_id = api("GET", "/rest/system/status")["myID"]
+    api("PATCH", f"/rest/config/devices/{server_id}", {"name": "Server"})
+
+    adb("install", "-r", APK)
+    for path in FILES:
+        d = "/sdcard/" + os.path.dirname(path)
+        adb("shell", f"mkdir -p '{d}' && echo '{path}' > '/sdcard/{path}'")
+    adb("shell", "appops", "set", "--uid", PKG, "MANAGE_EXTERNAL_STORAGE", "allow")
+    adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
+    adb("logcat", "-c")
+    adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+    wait("ядро працює", lambda: "API готовий" in log())
+    phone_id = re.search(r"device=([A-Z0-9-]{63})", log()).group(1)
+    see("Почнімо з пристрою")
+    shot("1-start")
+
+    tap("Пристрої")
+    tap("Код цього телефона")
+    see(phone_id, exact=False)
+    shot("2-code")
+    tap("Назад")
+    tap("Додати пристрій")
+    write("ID пристрою", "WRONG")
+    tap("Додати пристрій")
+    see("Це не схоже на ID", 10)
+    tap("Назад")
+    tap("Додати пристрій")
+    write("ID пристрою", server_id)
+    write("Назва", "Server")
+    write("Адреси", ",tcp://10.0.2.2:22000")
+    shot("3-new-device")
+    tap("Додати пристрій")
+    see("Ще не з'єднувалися", 20)
+
+    offer = wait("сервер бачить телефон", lambda: api("GET", "/rest/cluster/pending/devices").get(phone_id), 90)
+    assert offer["name"] != "localhost", "телефон не отримав зрозумілого імені"
+    api("PUT", f"/rest/config/devices/{phone_id}", {"deviceID": phone_id, "name": "Phone"})
+    see("У мережі", 120)
+    shot("4-devices")
+
+    tap("Папки")
+    tap("Медіа месенджерів")
+    see("WhatsApp медіа")
+    shot("5-messengers")
+    tap("Додати: 3")
+    see("Чекаю, доки папку приймуть", 60)
+    shot("6-waiting")
+
+    pending = wait("сервер отримав 3 папки", lambda: (p := api("GET", "/rest/cluster/pending/folders")) and len(p) == 3 and p, 60)
+    for fid, item in pending.items():
+        label = item["offeredBy"][phone_id]["label"]
+        api("PUT", f"/rest/config/folders/{fid}",
+            {"id": fid, "label": label, "path": f"{HOME}/sync/{label}", "devices": [{"deviceID": phone_id}]})
+
+    def received():
+        return {f for _, _, fs in os.walk(HOME + "/sync") for f in fs}
+
+    wanted = {os.path.basename(p) for p, ok in FILES.items() if ok}
+    wait("файли месенджерів на сервері", lambda: wanted <= received(), 120)
+    extra = {os.path.basename(p) for p, ok in FILES.items() if not ok} & received()
+    assert not extra, f"потрапило зайве: {extra}"
+    see("Усе синхронізовано", 60)
+    shot("7-synced")
+
+    adb("shell", "echo new > /sdcard/Pictures/Viber/new.jpg")
+    wait("нове фото надіслано саме", lambda: "new.jpg" in received(), 90)
+
+    tap("Viber фото")
+    see("Має все", 30)
+    shot("8-folder")
+    tap("Назад")
+
+    # Папка від сервера на телефон.
+    os.makedirs(HOME + "/docs")
+    open(HOME + "/docs/hello.txt", "w").write("hi")
+    api("PUT", "/rest/config/folders/docs-1",
+        {"id": "docs-1", "label": "Docs", "path": HOME + "/docs", "devices": [{"deviceID": phone_id}]})
+    see("пропонує папку «Docs»", 60)
+    shot("9-offer")
+    tap("Прийняти")
+    tap("Нова папка")
+    tap("Створити")
+    tap("Вибрати «Docs»")
+    tap("Додати папку")
+    wait("файл із сервера на телефоні", lambda: "hi" in adb("shell", "cat /sdcard/Docs/hello.txt", check=False), 90)
+
+    tap("Налаштування")
+    see("Лише через Wi‑Fi")
+    shot("10-settings")
+
+    # Умови: без Wi-Fi ядро зупиняється, з Wi-Fi повертається.
+    adb("logcat", "-c")
+    adb("shell", "svc", "wifi", "disable")
+    wait("без Wi-Fi синхронізація чекає", lambda: "чекаю: WIFI" in log(), 60)
+    tap("Папки")
+    see("Чекаю на Wi")
+    shot("11-no-wifi")
+    adb("shell", "svc", "wifi", "enable")
+    wait("з Wi-Fi повертається", lambda: "API готовий" in log(), 90)
+
+    adb("root", check=False)
+    time.sleep(3)
+    adb("wait-for-device")
+    adb("logcat", "-c")
+    adb("shell", "pkill -9 -f libsyncthing.so")
+    wait("перезапуск після збою", lambda: "API готовий" in log(), 60)
+    adb("shell", "cmd", "uimode", "night", "yes")
+    time.sleep(3)
+    shot("12-dark")
+
+    adb("reboot")
+    time.sleep(10)
+    adb("wait-for-device")
+    wait("Android завантажився", lambda: adb("shell", "getprop", "sys.boot_completed", check=False).strip() == "1", 180)
+    wait("автозапуск після перезавантаження", lambda: "API готовий" in log(), 120)
+    print("УСПІХ")
+
+
+try:
+    main()
+except Exception as e:
+    print("ПОМИЛКА:", e)
+    print([n.get("text") for n in nodes() if n.get("text")])
+    shot("error")
+    print(adb("logcat", "-d", "-t", "120", "-s", "STClient:*", "AndroidRuntime:*", check=False))
+    sys.exit(1)
+finally:
+    subprocess.run(["pkill", "-f", SERVER])
+    shutil.rmtree(HOME, ignore_errors=True)

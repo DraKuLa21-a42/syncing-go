@@ -1,0 +1,87 @@
+package io.github.drakula21a42.syncthing
+
+import java.util.Locale
+
+enum class Tone { OK, ACTIVE, WAIT, ERROR }
+
+data class Remote(val device: Device, val connected: Boolean, val completion: Completion?)
+
+/** Стан папки людською мовою: і на телефоні, і на пристроях, з якими вона спільна. */
+data class FolderSummary(
+    val folder: Folder,
+    val status: FolderStatus?,
+    val remotes: List<Remote>,
+    val text: String,
+    val tone: Tone,
+    val progress: Float? = null,
+)
+
+fun summarize(folder: Folder, status: FolderStatus?, remotes: List<Remote>): FolderSummary {
+    fun result(text: String, tone: Tone, progress: Float? = null) =
+        FolderSummary(folder, status, remotes, text, tone, progress)
+
+    if (folder.paused) return result("Призупинено", Tone.WAIT)
+    if (status == null) return result("Завантажую стан", Tone.WAIT)
+    if (status.error.isNotBlank()) return result(explainFolderError(status.error), Tone.ERROR)
+    when (status.state) {
+        "scanning", "scan-waiting", "starting" -> return result("Перевіряю файли", Tone.ACTIVE)
+        "syncing", "sync-preparing", "sync-waiting" -> {
+            val done = if (status.globalBytes > 0) 1f - status.needBytes.toFloat() / status.globalBytes else null
+            return result("Отримую, лишилося ${formatBytes(status.needBytes)}", Tone.ACTIVE, done?.coerceIn(0f, 1f))
+        }
+    }
+    if (status.fileErrors > 0) {
+        return result("Не вдалося синхронізувати ${files(status.fileErrors)}", Tone.ERROR)
+    }
+    if (remotes.isEmpty()) return result("Ще не спільна з жодним пристроєм", Tone.WAIT)
+    if (folder.type == FolderType.RECEIVE_ONLY && status.localChanges > 0) {
+        return result("На телефоні є власні зміни", Tone.WAIT)
+    }
+
+    val online = remotes.filter { it.connected }
+    val single = remotes.singleOrNull()?.device?.name
+    if (online.isEmpty()) return result(single?.let { "$it не в мережі" } ?: "Пристрої не в мережі", Tone.WAIT)
+
+    val accepted = online.filter { it.completion?.remoteState == "valid" }
+    if (accepted.isEmpty()) {
+        return result("Чекаю, доки папку приймуть: ${online.joinToString { it.device.name }}", Tone.WAIT)
+    }
+    val behind = accepted.mapNotNull { it.completion }.filter { it.needItems > 0 }.minByOrNull { it.percent }
+    if (behind != null) {
+        val left = if (behind.needBytes > 0) formatBytes(behind.needBytes) else files(behind.needItems)
+        return result("Надсилаю, лишилося $left", Tone.ACTIVE, (behind.percent / 100).toFloat().coerceIn(0f, 1f))
+    }
+    if (folder.type != FolderType.SEND_ONLY && status.needItems > 0) {
+        return result("Чекаю на ${files(status.needItems)} з інших пристроїв", Tone.WAIT)
+    }
+    return result("Синхронізовано", Tone.OK)
+}
+
+private fun explainFolderError(error: String) = when {
+    "marker missing" in error -> "Зникла службова папка .stfolder, тому синхронізацію зупинено"
+    "path missing" in error -> "Папки немає на телефоні"
+    "permission denied" in error -> "Немає доступу до папки"
+    "insufficient space" in error -> "Бракує місця на телефоні"
+    else -> error
+}
+
+fun files(count: Int) = "$count ${plural(count, "файл", "файли", "файлів")}"
+
+fun plural(count: Int, one: String, few: String, many: String): String = when {
+    count % 100 in 11..14 -> many
+    count % 10 == 1 -> one
+    count % 10 in 2..4 -> few
+    else -> many
+}
+
+fun formatBytes(bytes: Long): String {
+    val units = listOf("Б", "КБ", "МБ", "ГБ", "ТБ")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1000 && unit < units.lastIndex) {
+        value /= 1024
+        unit++
+    }
+    val digits = if (unit == 0 || value >= 100) 0 else 1
+    return String.format(Locale.forLanguageTag("uk"), "%.${digits}f %s", value, units[unit])
+}
