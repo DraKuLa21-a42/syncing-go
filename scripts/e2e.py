@@ -69,6 +69,12 @@ def see(text, seconds=30, exact=False):
     return wait(f"на екрані «{text}»", lambda: find(text, exact), seconds)
 
 
+def scroll():
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    x = str(width // 2)
+    adb("shell", "input", "swipe", x, str(height * 65 // 100), x, str(height * 25 // 100), "300")
+
+
 def tap(text, exact=True):
     for attempt in range(6):
         spot = find(text, exact)
@@ -77,7 +83,7 @@ def tap(text, exact=True):
             time.sleep(1.2)
             return
         if attempt >= 2:
-            adb("shell", "input", "swipe", "500", "1000", "500", "500", "300")
+            scroll()
         time.sleep(1)
     raise RuntimeError(f"немає кнопки «{text}»")
 
@@ -275,7 +281,7 @@ def main():
     see("Усе синхронізовано", 60)
     tap("Налаштування")
     for _ in range(3):
-        adb("shell", "input", "swipe", "500", "1000", "500", "400", "300")
+        scroll()
     see("Новіших версій не знайдено")
     shot("13-updated")
 
