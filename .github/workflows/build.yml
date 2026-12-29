@@ -122,7 +122,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="0.2.$BUILD_NUMBER"
-          mv out/arm64-v8a.apk "syncthing-client-$v.apk"
-          gh release create "v$v" "syncthing-client-$v.apk" --target "$GITHUB_SHA" \
+          v="0.3.$BUILD_NUMBER"
+          mv out/arm64-v8a.apk "syncing-go-$v.apk"
+          gh release create "v$v" "syncing-go-$v.apk" --target "$GITHUB_SHA" \
             --title "$v" --notes "Ядро Syncthing $(cat SYNCTHING_VERSION). $(git log -1 --format=%s)"

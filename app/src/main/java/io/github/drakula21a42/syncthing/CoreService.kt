@@ -113,7 +113,7 @@ class CoreService : Service() {
 
             val livedSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startedAt)
             failures = if (livedSeconds > 60) 0 else failures + 1
-            val reason = exit.fold({ "Ядро завершилося з кодом $it" }, { "Не вдалося запустити ядро: ${it.message}" })
+            val reason = exit.fold({ "Служба синхронізації завершилася з кодом $it" }, { "Не вдалося запустити синхронізацію: ${it.message}" })
             Log.w(Core.TAG, reason)
             Core.appendLog(reason)
             Core.state.value = CoreState.Failed(reason)
@@ -202,10 +202,10 @@ class CoreService : Service() {
     }
 
     private fun describe(state: CoreState) = when (state) {
-        is CoreState.Waiting -> if (state.blocker == Blocker.WIFI) "Чекаю на Wi‑Fi" else "Чекаю на зарядку"
-        is CoreState.Failed -> "Ядро зупинилося, пробую запустити знову"
-        is CoreState.Running -> "Синхронізація працює"
-        CoreState.Starting, CoreState.Stopped -> "Запускаю синхронізацію"
+        is CoreState.Waiting -> if (state.blocker == Blocker.WIFI) "Очікування Wi-Fi" else "Очікування заряджання"
+        is CoreState.Failed -> "Синхронізація перезапускається"
+        is CoreState.Running -> "Синхронізацію ввімкнено"
+        CoreState.Starting, CoreState.Stopped -> "Запуск синхронізації"
     }
 
     companion object {

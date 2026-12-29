@@ -34,6 +34,7 @@ data class FolderDraft(
     val path: String = "",
     val type: FolderType = FolderType.SEND_RECEIVE,
     val deviceIds: Set<String> = emptySet(),
+    val ignores: List<String> = emptyList(),
 )
 
 sealed interface Screen {

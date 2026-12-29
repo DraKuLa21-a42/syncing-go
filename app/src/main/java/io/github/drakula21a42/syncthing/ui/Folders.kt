@@ -1,23 +1,21 @@
 package io.github.drakula21a42.syncthing.ui
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Environment
-import android.provider.Settings as SystemSettings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,22 +34,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.drakula21a42.syncthing.AppViewModel
-import io.github.drakula21a42.syncthing.Blocker
-import io.github.drakula21a42.syncthing.Conditions
 import io.github.drakula21a42.syncthing.Core
-import io.github.drakula21a42.syncthing.CoreService
-import io.github.drakula21a42.syncthing.CoreState
 import io.github.drakula21a42.syncthing.FolderDraft
 import io.github.drakula21a42.syncthing.FolderType
 import io.github.drakula21a42.syncthing.Messengers
 import io.github.drakula21a42.syncthing.R
 import io.github.drakula21a42.syncthing.Screen
-import io.github.drakula21a42.syncthing.Snapshot
 import io.github.drakula21a42.syncthing.Tone
 import io.github.drakula21a42.syncthing.files
 import io.github.drakula21a42.syncthing.formatBytes
 import io.github.drakula21a42.syncthing.newFolderId
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -59,128 +53,99 @@ private val storage: File get() = Environment.getExternalStorageDirectory()
 
 private fun shortPath(path: String) = path.removePrefix(storage.path).trimStart('/').ifEmpty { "Пам'ять телефона" }
 
+/** Іконка за вмістом: видно з першого погляду, де фото, а де документи. */
+private fun folderIcon(path: String): Int {
+    val relative = shortPath(path)
+    return when {
+        relative.startsWith("DCIM") -> R.drawable.ic_photo_camera
+        relative.startsWith("Pictures") -> R.drawable.ic_photo_library
+        relative.startsWith("Movies") -> R.drawable.ic_movie
+        relative.startsWith("Music") -> R.drawable.ic_music_note
+        relative.startsWith("Documents") -> R.drawable.ic_description
+        relative.startsWith("Download") -> R.drawable.ic_download
+        relative.startsWith("Android/media") -> R.drawable.ic_chat
+        else -> R.drawable.ic_folder
+    }
+}
+
 @Composable
-fun FoldersTab(model: AppViewModel) {
+fun FoldersTab(model: AppViewModel, onAdd: () -> Unit) {
     val context = LocalContext.current
     val state by Core.state.collectAsStateWithLifecycle()
     val data = model.snapshot
     var hasAccess by remember { mutableStateOf(Environment.isExternalStorageManager()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasAccess = Environment.isExternalStorageManager() }
 
-    Overview(state, data)
+    Overview(state, data, onAddDevice = { model.open(Screen.NewDevice()) }, onAddFolder = onAdd)
     UpdateBanner(model)
 
     if (!hasAccess) {
-        Group {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Потрібен доступ до файлів", style = MaterialTheme.typography.titleMedium)
-                Text("Без нього застосунок не побачить ні твоїх папок, ні медіа месенджерів.")
-                Button({
-                    context.startActivity(
-                        Intent(
-                            SystemSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                            Uri.parse("package:${context.packageName}"),
-                        ),
-                    )
-                }) { Text("Надати доступ") }
-            }
+        Notice("Немає доступу до файлів", "Без цього дозволу папки не синхронізуються.", R.drawable.ic_folder) {
+            Button({ context.requestFileAccess() }) { Text("Надати доступ") }
         }
     }
     if (data == null) return
 
     data.pendingFolders.forEach { offer ->
         val from = data.devices.firstOrNull { it.device.id == offer.deviceId }?.device?.name ?: offer.deviceId.take(7)
-        Group {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$from пропонує папку «${offer.label}»", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({
-                        model.open(
-                            Screen.PickPath(FolderDraft(offer.id, offer.label, deviceIds = setOf(offer.deviceId))),
-                        )
-                    }) { Text("Прийняти") }
-                    TextButton({ model.act { dismissPendingFolder(offer) } }) { Text("Не зараз") }
-                }
-            }
+        Notice("Нова папка «${offer.label}»", "Пропонує $from", R.drawable.ic_folder) {
+            Button({
+                model.open(Screen.PickPath(FolderDraft(offer.id, offer.label, deviceIds = setOf(offer.deviceId))))
+            }) { Text("Прийняти") }
+            TextButton({ model.act { dismissPendingFolder(offer) } }) { Text("Відхилити") }
         }
     }
 
     if (data.folders.isNotEmpty()) {
-        Group {
+        Group("Папки") {
             data.folders.forEach { item ->
+                val size = item.status?.let { formatBytes(it.localBytes) }
                 Line(
                     title = item.folder.label,
-                    subtitle = item.text,
+                    subtitle = if (item.tone == Tone.OK) size else item.text,
                     subtitleColor = if (item.tone == Tone.OK) MaterialTheme.colorScheme.onSurfaceVariant else item.tone.color(),
                     progress = item.progress,
+                    icon = folderIcon(item.folder.path),
                     onClick = { model.open(Screen.FolderDetails(item.folder.id)) },
-                    leading = { Dot(item.tone) },
-                    trailing = {
-                        item.status?.let {
-                            Text(
-                                formatBytes(it.localBytes),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    },
+                    trailing = { ToneIcon(item.tone) },
                 )
             }
         }
     }
-
-    if (hasAccess) {
-        Group("Додати") {
-            Line(
-                "Медіа месенджерів",
-                "WhatsApp, Telegram і Viber",
-                onClick = { model.open(Screen.AddMessengers) },
-                leading = { Icon(Icons.Filled.Add, null) },
-            )
-            Line(
-                "Іншу папку",
-                "Вибрати на телефоні",
-                onClick = { model.open(Screen.PickPath(FolderDraft())) },
-                leading = { Icon(painterResource(R.drawable.ic_folder), null) },
-            )
-        }
-    }
 }
 
-/** Відповідь на головне питання: чи все на місці. */
+/** Вибір, що саме додати: готові набори або довільна папка. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Overview(state: CoreState, data: Snapshot?) {
-    val context = LocalContext.current
-    val folders = data?.folders.orEmpty()
-    val failed = folders.count { it.tone == Tone.ERROR }
-    val active = folders.count { it.tone == Tone.ACTIVE }
-    val waiting = folders.count { it.tone == Tone.WAIT }
-
-    val (title, detail) = when {
-        state is CoreState.Stopped -> "Вимкнено" to "Файли не синхронізуються"
-        state is CoreState.Failed -> "Щось пішло не так" to state.message
-        state is CoreState.Waiting && state.blocker == Blocker.WIFI -> "Чекаю на Wi‑Fi" to "Мобільний інтернет не використовується"
-        state is CoreState.Waiting -> "Чекаю на зарядку" to "Синхронізація почнеться, коли під'єднаєш зарядку"
-        state is CoreState.Starting || data == null -> "Запускаю" to "Кілька секунд"
-        data.devices.isEmpty() -> "Почнімо з пристрою" to "Додай сервер або комп'ютер на вкладці «Пристрої»"
-        folders.isEmpty() -> "Папок ще немає" to "Вибери, що синхронізувати"
-        failed > 0 -> "Потрібна увага" to "Папок із помилкою: $failed"
-        active > 0 -> "Синхронізую" to "Папок у роботі: $active з ${folders.size}"
-        waiting == folders.size -> "Чекаю" to "Причина вказана біля кожної папки"
-        waiting > 0 -> "Частково синхронізовано" to "Папок чекає: $waiting з ${folders.size}"
-        else -> "Усе синхронізовано" to files(folders.sumOf { it.status?.localFiles ?: 0 })
+fun AddFolderSheet(model: AppViewModel, onDismiss: () -> Unit) {
+    fun go(screen: Screen) {
+        onDismiss()
+        model.open(screen)
     }
-    Column(
-        Modifier.fillMaxWidth().padding(start = 4.dp, top = 20.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
-        Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-        when (state) {
-            CoreState.Stopped -> Button({ CoreService.enable(context) }, Modifier.padding(top = 8.dp)) { Text("Увімкнути") }
-            is CoreState.Waiting ->
-                OutlinedButton({ Conditions.override.value = true }, Modifier.padding(top = 8.dp)) { Text("Синхронізувати зараз") }
-            else -> Unit
+    ModalBottomSheet(onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(
+            Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Що синхронізувати", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.headlineSmall)
+            Group {
+                Line("Папка на телефоні", "Будь-яка папка зі сховища", icon = R.drawable.ic_folder_open, onClick = {
+                    go(Screen.PickPath(FolderDraft()))
+                })
+                Line("Камера", "Зняті фото й відео", icon = R.drawable.ic_photo_camera, onClick = {
+                    go(
+                        Screen.NewFolder(
+                            FolderDraft(
+                                label = "Камера",
+                                path = File(storage, "DCIM").path,
+                                type = FolderType.SEND_ONLY,
+                                ignores = listOf(".*"),
+                            ),
+                        ),
+                    )
+                })
+                Line("Месенджери", "Збережені медіа з чатів", icon = R.drawable.ic_chat, onClick = { go(Screen.AddMessengers) })
+            }
         }
     }
 }
@@ -200,22 +165,24 @@ fun FolderDetailsScreen(model: AppViewModel, id: String) {
 
     SubScreen(item?.folder?.label ?: "Папка", model::back) {
         if (item == null) {
-            Hint(if (data == null) "Синхронізація зараз не працює." else "Цієї папки вже немає.")
+            Hint(if (data == null) "Синхронізацію зараз зупинено." else "Цієї папки вже немає.")
             return@SubScreen
         }
         val folder = item.folder
         Group {
-            Line(item.text, shortPath(folder.path), progress = item.progress, leading = { Dot(item.tone) })
+            Line(item.text, shortPath(folder.path), progress = item.progress, icon = folderIcon(folder.path), trailing = { ToneIcon(item.tone) })
             item.status?.let {
-                Line("${files(it.localFiles)}, ${formatBytes(it.localBytes)}", "На телефоні")
+                Line("${files(it.localFiles)}, ${formatBytes(it.localBytes)}", "На цьому пристрої")
                 if (it.globalFiles != it.localFiles || it.globalBytes != it.localBytes) {
                     Line("${files(it.globalFiles)}, ${formatBytes(it.globalBytes)}", "Разом на всіх пристроях")
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ model.act { rescan(id) } }, enabled = !folder.paused && !model.busy) { Text("Перевірити", maxLines = 1) }
-            OutlinedButton({ model.act { setFolderPaused(id, !folder.paused) } }, enabled = !model.busy) {
+            FilledTonalButton({ model.act { rescan(id) } }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !folder.paused && !model.busy) {
+                Text("Перевірити", maxLines = 1)
+            }
+            FilledTonalButton({ model.act { setFolderPaused(id, !folder.paused) } }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !model.busy) {
                 Text(if (folder.paused) "Продовжити" else "Призупинити", maxLines = 1)
             }
         }
@@ -226,8 +193,9 @@ fun FolderDetailsScreen(model: AppViewModel, id: String) {
         if (folder.type == FolderType.SEND_ONLY && status != null && status.needItems > 0) {
             Group {
                 Line(
-                    "Повернути, як на телефоні",
-                    "На інших пристроях є зміни. Вони будуть скасовані.",
+                    "Скасувати зміни на інших пристроях",
+                    "Там папка стане такою самою, як тут",
+                    icon = R.drawable.ic_undo,
                     onClick = { model.act { overrideRemote(id) } },
                 )
             }
@@ -235,37 +203,40 @@ fun FolderDetailsScreen(model: AppViewModel, id: String) {
         if (folder.type == FolderType.RECEIVE_ONLY && status != null && status.localChanges > 0) {
             Group {
                 Line(
-                    "Скасувати зміни на телефоні",
-                    "Папка стане такою, як на інших пристроях.",
+                    "Скасувати локальні зміни",
+                    "Папка стане такою самою, як на інших пристроях",
+                    icon = R.drawable.ic_undo,
                     onClick = { model.act { revertLocal(id) } },
                 )
             }
         }
 
         if (data.devices.isNotEmpty()) {
-            Group("З ким ділитися") {
+            Group("Синхронізується з") {
                 data.devices.forEach { view ->
                     val remote = item.remotes.firstOrNull { it.device.id == view.device.id }
                     val note = when {
                         remote == null -> null
                         !remote.connected -> "Не в мережі"
-                        remote.completion?.remoteState != "valid" -> "Ще не прийняв папку"
-                        remote.completion.needItems == 0 -> "Має все"
-                        else -> "Має ${remote.completion.percent.toInt()} %"
+                        remote.completion?.remoteState != "valid" -> "Очікує підтвердження"
+                        remote.completion.needItems == 0 -> "Усі файли на місці"
+                        else -> "Передано ${remote.completion.percent.toInt()} %"
                     }
-                    SwitchLine(view.device.name, note, checked = remote != null, enabled = !model.busy) { on ->
+                    SwitchLine(view.device.name, note, remote != null, !model.busy, R.drawable.ic_dns) { on ->
                         model.act { shareFolder(id, view.device.id, on) }
                     }
                 }
             }
         }
         FolderTypeChoice(folder.type) { type -> if (type != folder.type) model.act { setFolderType(id, type) } }
-        Group("Інше") {
-            Line("Винятки", "Файли й папки, які не синхронізуються", onClick = { editIgnores = true })
-            Line("ID папки", id, onClick = { context.copyText(id); model.say("ID скопійовано") })
+        Group("Додатково") {
+            Line("Винятки", "Файли, які не синхронізуються", icon = R.drawable.ic_visibility_off, onClick = { editIgnores = true })
+            Line("ID папки", id, icon = R.drawable.ic_tag, onClick = { context.copyText(id); model.say("ID скопійовано") })
             Line(
-                "Прибрати папку",
-                "Файли на телефоні залишаться",
+                "Вилучити папку",
+                "Файли залишаться на всіх пристроях",
+                danger = true,
+                icon = R.drawable.ic_delete,
                 onClick = { confirmRemove = true },
             )
         }
@@ -273,9 +244,9 @@ fun FolderDetailsScreen(model: AppViewModel, id: String) {
 
     if (confirmRemove) {
         ConfirmDialog(
-            "Прибрати папку?",
-            "Вона перестане синхронізуватися. Файли на телефоні й інших пристроях залишаться.",
-            "Прибрати",
+            "Вилучити папку?",
+            "Синхронізація припиниться. Файли залишаться на всіх пристроях.",
+            "Вилучити",
             onDismiss = { confirmRemove = false },
         ) { model.act(onDone = model::back) { removeFolder(id) } }
     }
@@ -336,20 +307,16 @@ fun AddMessengersScreen(model: AppViewModel) {
 
     val selected = found.orEmpty().filter { it.path in chosen && it.path !in added }
     SubScreen(
-        "Медіа месенджерів",
+        "Месенджери",
         model::back,
         bottom = {
-            Button(
-                {
-                    model.act(onDone = { model.openTab(Screen.Folders) }) {
-                        selected.forEach {
-                            addFolder(newFolderId(), it.label, it.path, FolderType.SEND_ONLY, shareWith, Messengers.ignores)
-                        }
+            BottomAction(if (selected.isEmpty()) "Додати" else "Додати: ${selected.size}", enabled = data != null && selected.isNotEmpty() && !model.busy) {
+                model.act(onDone = { model.openTab(Screen.Folders) }) {
+                    selected.forEach {
+                        addFolder(newFolderId(), it.label, it.path, FolderType.SEND_ONLY, shareWith, Messengers.ignores)
                     }
-                },
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
-                enabled = data != null && selected.isNotEmpty() && !model.busy,
-            ) { Text(if (selected.isEmpty()) "Додати" else "Додати: ${selected.size}") }
+                }
+            }
         },
     ) {
         val candidates = found
@@ -358,7 +325,7 @@ fun AddMessengersScreen(model: AppViewModel) {
             return@SubScreen
         }
         if (candidates.isEmpty()) {
-            Hint("Папок месенджерів не знайдено. Увімкни збереження в галерею в Telegram і Viber та повернися сюди.")
+            Hint("Папок месенджерів не знайдено. Увімкніть у месенджері збереження в галерею та поверніться сюди.")
             return@SubScreen
         }
         candidates.groupBy { it.messenger }.forEach { (messenger, items) ->
@@ -368,7 +335,8 @@ fun AddMessengersScreen(model: AppViewModel) {
                     val count = if (item.files == 0) "порожня" else files(item.files)
                     CheckLine(
                         item.label,
-                        if (already) "Уже додано" else "$count, ${shortPath(item.path)}",
+                        if (already) "Уже додано" else count,
+                        icon = folderIcon(item.path),
                         checked = already || item.path in chosen,
                         enabled = !already,
                     ) { on -> chosen = if (on) chosen + item.path else chosen - item.path }
@@ -377,8 +345,8 @@ fun AddMessengersScreen(model: AppViewModel) {
         }
         DeviceChoice(devices, shareWith) { shareWith = it }
         Hint(
-            "Телефон лише надсилатиме файли. Але якщо видалити фото на телефоні, воно зникне й на сервері. " +
-                "Щоб сервер зберігав усе, увімкни для цих папок версіонування на ньому.",
+            "Видалені на телефоні файли зникнуть і на інших пристроях. " +
+                "Щоб зберігати їх, увімкніть там версіонування для цих папок.",
         )
     }
 }
@@ -406,18 +374,16 @@ fun PickPathScreen(model: AppViewModel, draft: FolderDraft) {
     androidx.activity.compose.BackHandler(enabled = !atRoot) { goUp() }
 
     SubScreen(
-        if (atRoot) "Вибери папку" else dir.name,
+        if (atRoot) "Вибір папки" else dir.name,
         goUp,
-        actions = { TextButton({ creating = true }) { Text("Нова папка") } },
+        actions = {
+            IconButton({ creating = true }) { Icon(painterResource(R.drawable.ic_create_new_folder), "Створити папку") }
+        },
         bottom = {
-            Button(
-                {
-                    val label = draft.label.ifBlank { dir.name }
-                    model.open(Screen.NewFolder(draft.copy(path = dir.path, label = label)))
-                },
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
-                enabled = !atRoot,
-            ) { Text(if (atRoot) "Відкрий потрібну папку" else "Вибрати «${dir.name}»") }
+            BottomAction(if (atRoot) "Відкрийте потрібну папку" else "Вибрати «${dir.name}»", enabled = !atRoot) {
+                val label = draft.label.ifBlank { dir.name }
+                model.open(Screen.NewFolder(draft.copy(path = dir.path, label = label)))
+            }
         },
     ) {
         if (children.isEmpty()) {
@@ -425,7 +391,7 @@ fun PickPathScreen(model: AppViewModel, draft: FolderDraft) {
         } else {
             Group {
                 children.forEach { child ->
-                    Line(child.name, onClick = { dir = child }, leading = { Icon(painterResource(R.drawable.ic_folder), null) })
+                    Line(child.name, icon = folderIcon(child.path), onClick = { dir = child }, trailing = { Chevron() })
                 }
             }
         }
@@ -466,19 +432,16 @@ fun NewFolderScreen(model: AppViewModel, draft: FolderDraft) {
         "Нова папка",
         model::back,
         bottom = {
-            Button(
-                {
-                    model.act(onDone = { model.openTab(Screen.Folders) }) {
-                        addFolder(draft.id, label.trim(), draft.path, type, shareWith, emptyList())
-                    }
-                },
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
-                enabled = label.isNotBlank() && model.snapshot != null && !model.busy,
-            ) { Text("Додати папку") }
+            BottomAction("Додати папку", enabled = label.isNotBlank() && model.snapshot != null && !model.busy) {
+                model.act(onDone = { model.openTab(Screen.Folders) }) {
+                    if (folders().any { it.path.trimEnd('/') == draft.path }) throw IOException("Цю папку вже додано")
+                    addFolder(draft.id, label.trim(), draft.path, type, shareWith, draft.ignores)
+                }
+            }
         },
     ) {
         OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Назва") }, singleLine = true)
-        Hint(shortPath(draft.path))
+        Group { Line(shortPath(draft.path), "Розташування", icon = folderIcon(draft.path)) }
         DeviceChoice(devices, shareWith) { shareWith = it }
         FolderTypeChoice(type) { type = it }
     }

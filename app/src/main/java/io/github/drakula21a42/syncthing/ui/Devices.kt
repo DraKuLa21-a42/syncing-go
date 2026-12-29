@@ -4,18 +4,15 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,48 +47,53 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun DevicesTab(model: AppViewModel) {
     val data = model.snapshot
-    Text("Пристрої", Modifier.padding(start = 4.dp, top = 20.dp), style = MaterialTheme.typography.headlineMedium)
     if (data == null) {
-        Hint("Список з'явиться, коли синхронізація запрацює.")
+        Hint("Список з'явиться після запуску синхронізації.")
         return
     }
     data.pendingDevices.forEach { offer ->
-        Group {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("«${offer.name}» хоче під'єднатися", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Перевір, чи це твій пристрій. ID: ${offer.id.take(15)}…",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({ model.open(Screen.NewDevice(offer.id, offer.name)) }) { Text("Додати") }
-                    TextButton({ model.act { dismissPendingDevice(offer.id) } }) { Text("Не зараз") }
-                }
-            }
+        Notice("«${offer.name}» хоче під'єднатися", "Звірте ID: ${offer.id.take(15)}…", R.drawable.ic_dns) {
+            Button({ model.open(Screen.NewDevice(offer.id, offer.name)) }) { Text("Додати") }
+            TextButton({ model.act { dismissPendingDevice(offer.id) } }) { Text("Відхилити") }
         }
     }
+    Group("Цей пристрій") {
+        Line(
+            data.me.name,
+            "Показати QR-код",
+            icon = R.drawable.ic_phone,
+            onClick = { model.open(Screen.MyCode) },
+            trailing = { Icon(painterResource(R.drawable.ic_qr_code_2), null, tint = MaterialTheme.colorScheme.primary) },
+        )
+    }
     if (data.devices.isEmpty()) {
-        Hint("Додай сервер або комп'ютер, з яким синхронізуватимеш файли.")
+        EmptyState(
+            R.drawable.ic_devices,
+            "Немає під'єднаних пристроїв",
+            "Додайте сервер, комп'ютер або інший телефон, на якому працює Syncthing.",
+            "Додати пристрій",
+        ) { model.open(Screen.NewDevice()) }
     } else {
-        Group {
+        Group("Під'єднані") {
             data.devices.forEach { view ->
                 Line(
                     view.device.name,
                     describe(view),
+                    icon = R.drawable.ic_dns,
                     onClick = { model.open(Screen.DeviceDetails(view.device.id)) },
-                    leading = { Dot(if (view.connection?.connected == true) Tone.OK else Tone.WAIT) },
+                    trailing = { DeviceState(view) },
                 )
             }
         }
     }
-    Group {
-        Line(
-            "Додати пристрій",
-            "За QR-кодом або ID",
-            onClick = { model.open(Screen.NewDevice()) },
-            leading = { Icon(Icons.Filled.Add, null) },
-        )
-        Line("Код цього телефона", data.me.name, onClick = { model.open(Screen.MyCode) }, leading = { Icon(painterResource(R.drawable.ic_devices), null) })
+}
+
+@Composable
+private fun DeviceState(view: DeviceView) {
+    if (view.connection?.connected == true) {
+        ToneIcon(Tone.OK)
+    } else {
+        Icon(painterResource(R.drawable.ic_cloud_off), null, tint = MaterialTheme.colorScheme.outline)
     }
 }
 
@@ -102,7 +104,7 @@ private fun describe(view: DeviceView): String {
     val seen = view.lastSeen ?: Instant.EPOCH
     if (seen.epochSecond <= 0) return "Ще не з'єднувалися"
     val format = DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm").withZone(ZoneId.systemDefault())
-    return "Не в мережі. Останній зв'язок: ${format.format(seen)}"
+    return "Не в мережі з ${format.format(seen)}"
 }
 
 @Composable
@@ -114,7 +116,7 @@ fun DeviceDetailsScreen(model: AppViewModel, id: String) {
 
     SubScreen(view?.device?.name ?: "Пристрій", model::back) {
         if (view == null) {
-            Hint(if (data == null) "Синхронізація зараз не працює." else "Цього пристрою вже немає.")
+            Hint(if (data == null) "Синхронізацію зараз зупинено." else "Цього пристрою вже немає.")
             return@SubScreen
         }
         val device = view.device
@@ -123,16 +125,17 @@ fun DeviceDetailsScreen(model: AppViewModel, id: String) {
             Line(
                 describe(view),
                 view.connection?.address?.takeIf { connected && it.isNotBlank() },
-                leading = { Dot(if (connected) Tone.OK else Tone.WAIT) },
+                icon = R.drawable.ic_dns,
+                trailing = { DeviceState(view) },
             )
         }
-        OutlinedButton({ model.act { setDevicePaused(id, !device.paused) } }, enabled = !model.busy) {
+        FilledTonalButton({ model.act { setDevicePaused(id, !device.paused) } }, enabled = !model.busy) {
             Text(if (device.paused) "Продовжити" else "Призупинити")
         }
         if (data.folders.isNotEmpty()) {
             Group("Спільні папки") {
                 data.folders.forEach { item ->
-                    SwitchLine(item.folder.label, checked = id in item.folder.deviceIds, enabled = !model.busy) { on ->
+                    SwitchLine(item.folder.label, null, id in item.folder.deviceIds, !model.busy, R.drawable.ic_folder) { on ->
                         model.act { shareFolder(item.folder.id, id, on) }
                     }
                 }
@@ -150,16 +153,16 @@ fun DeviceDetailsScreen(model: AppViewModel, id: String) {
                 (name != device.name || parseAddresses(addresses) != device.addresses),
         ) { Text("Зберегти") }
 
-        Group("Інше") {
-            Line("ID пристрою", id, onClick = { context.copyText(id); model.say("ID скопійовано") })
-            Line("Прибрати пристрій", "Файли на ньому залишаться", onClick = { confirmRemove = true })
+        Group("Додатково") {
+            Line("ID пристрою", id, icon = R.drawable.ic_tag, onClick = { context.copyText(id); model.say("ID скопійовано") })
+            Line("Вилучити пристрій", "Файли на ньому залишаться", danger = true, icon = R.drawable.ic_delete, onClick = { confirmRemove = true })
         }
     }
     if (confirmRemove) {
         ConfirmDialog(
-            "Прибрати пристрій?",
-            "Телефон більше не синхронізуватиметься з ним. Файли з обох боків залишаться.",
-            "Прибрати",
+            "Вилучити пристрій?",
+            "Синхронізація з ним припиниться. Файли залишаться на обох пристроях.",
+            "Вилучити",
             onDismiss = { confirmRemove = false },
         ) { model.act(onDone = model::back) { removeDevice(id) } }
     }
@@ -175,7 +178,7 @@ private fun DeviceFields(name: String, onName: (String) -> Unit, addresses: Stri
         onAddresses,
         Modifier.fillMaxWidth(),
         label = { Text("Адреси") },
-        supportingText = { Text("dynamic шукає пристрій автоматично. Свою адресу додай окремим рядком: tcp://адреса:22000") },
+        supportingText = { Text("dynamic означає автоматичний пошук. Власну адресу вкажіть з нового рядка: tcp://адреса:22000") },
     )
 }
 
@@ -186,13 +189,32 @@ fun NewDeviceScreen(model: AppViewModel, initial: Screen.NewDevice) {
     var addresses by remember { mutableStateOf("dynamic") }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let { id = it.trim() } }
 
-    SubScreen("Новий пристрій", model::back) {
-        Button({
-            scanner.launch(
-                ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false),
+    SubScreen(
+        "Новий пристрій",
+        model::back,
+        bottom = {
+            BottomAction("Додати пристрій", enabled = id.isNotBlank() && model.snapshot != null && !model.busy) {
+                model.act(onDone = { model.openTab(Screen.Devices) }) {
+                    val normalized = normalizeDeviceId(id.trim()) ?: throw IOException("Це не схоже на ID пристрою Syncthing")
+                    if (devices().any { it.id == normalized }) throw IOException("Цей пристрій уже додано")
+                    addDevice(normalized, name.trim().ifEmpty { normalized.take(7) }, parseAddresses(addresses))
+                }
+            }
+        },
+    ) {
+        Group {
+            Line(
+                "Сканувати QR-код",
+                "На іншому пристрої: Дії, потім «Показати ID»",
+                icon = R.drawable.ic_qr_code_scanner,
+                onClick = {
+                    scanner.launch(
+                        ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false),
+                    )
+                },
+                trailing = { Chevron() },
             )
-        }) { Text("Сканувати QR-код") }
-        Hint("На сервері код відкривається у вебінтерфейсі: Дії → Показати ID.")
+        }
         OutlinedTextField(
             id,
             { id = it },
@@ -201,18 +223,7 @@ fun NewDeviceScreen(model: AppViewModel, initial: Screen.NewDevice) {
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
         )
         DeviceFields(name, { name = it }, addresses, { addresses = it })
-        Button(
-            {
-                model.act(onDone = { model.openTab(Screen.Devices) }) {
-                    val normalized = normalizeDeviceId(id.trim()) ?: throw IOException("Це не схоже на ID пристрою Syncthing")
-                    if (devices().any { it.id == normalized }) throw IOException("Цей пристрій уже додано")
-                    addDevice(normalized, name.trim().ifEmpty { normalized.take(7) }, parseAddresses(addresses))
-                }
-            },
-            Modifier.fillMaxWidth(),
-            enabled = id.isNotBlank() && model.snapshot != null && !model.busy,
-        ) { Text("Додати пристрій") }
-        Hint("Після цього підтверди телефон і на тому пристрої.")
+        Hint("З'єднання встановиться, коли інший пристрій підтвердить цей телефон.")
     }
 }
 
@@ -220,9 +231,9 @@ fun NewDeviceScreen(model: AppViewModel, initial: Screen.NewDevice) {
 fun MyCodeScreen(model: AppViewModel) {
     val context = LocalContext.current
     val me = model.snapshot?.me
-    SubScreen("Код цього телефона", model::back) {
+    SubScreen("Код пристрою", model::back) {
         if (me == null) {
-            Hint("Код з'явиться, коли синхронізація запрацює.")
+            Hint("Код з'явиться після запуску синхронізації.")
             return@SubScreen
         }
         val code = remember(me.id) { qrCode(me.id).asImageBitmap() }
@@ -233,9 +244,9 @@ fun MyCodeScreen(model: AppViewModel) {
         Text(me.id, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ context.shareText(me.id) }) { Text("Надіслати") }
-            OutlinedButton({ context.copyText(me.id); model.say("ID скопійовано") }) { Text("Скопіювати") }
+            FilledTonalButton({ context.copyText(me.id); model.say("ID скопійовано") }) { Text("Скопіювати") }
         }
-        Hint("ID не є секретом: щоб з'єднатися, обидва пристрої мають додати один одного.")
+        Hint("ID можна показувати: з'єднання можливе, лише коли обидва пристрої додали один одного.")
     }
 }
 

@@ -103,7 +103,7 @@ def write(field, value):
 def shot(name):
     """Знімок екрана в журнал збірки, щоб вигляд можна було переглянути без телефона."""
     png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout
-    jpg = subprocess.run(["convert", "png:-", "-resize", "420x", "-quality", "72", "jpg:-"], input=png, capture_output=True).stdout
+    jpg = subprocess.run(["convert", "png:-", "-resize", "400x", "-quality", "72", "jpg:-"], input=png, capture_output=True).stdout
     data = base64.b64encode(jpg).decode()
     for i in range(0, len(data), 4000):
         print(f"SHOT {name} {data[i:i + 4000]}")
@@ -130,7 +130,7 @@ def serve_update():
     os.makedirs(www)
     shutil.copy(UPDATE, www + "/update.apk")
     data = open(UPDATE, "rb").read()
-    json.dump({"tag_name": "v0.2.999999", "assets": [{
+    json.dump({"tag_name": "v0.3.999999", "assets": [{
         "name": "update.apk", "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
         "browser_download_url": "http://10.0.2.2:8099/update.apk"}]}, open(www + "/latest.json", "w"))
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=www)
@@ -155,6 +155,13 @@ def main():
         d = "/sdcard/" + os.path.dirname(path)
         adb("shell", f"mkdir -p '{d}' && echo '{path}' > '/sdcard/{path}'")
     adb("shell", f"mkdir -p '{DOCS}' && echo doc > '{DOCS}/{DECOMPOSED}'")
+    # Розміри звичайного телефона, а не крихітного екрана емулятора за замовчуванням.
+    adb("shell", "wm", "size", "1080x2340")
+    adb("shell", "wm", "density", "420")
+    adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+    see("Однакові файли")
+    shot("0-welcome")
+    adb("shell", "am", "force-stop", PKG)
     adb("shell", "appops", "set", "--uid", PKG, "MANAGE_EXTERNAL_STORAGE", "allow")
     adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow")
     adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
@@ -162,11 +169,11 @@ def main():
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     wait("ядро працює", lambda: "API готовий" in log())
     phone_id = re.search(r"device=([A-Z0-9-]{63})", log()).group(1)
-    see("Почнімо з пристрою")
+    see("Під'єднайте перший пристрій")
     shot("1-start")
 
     tap("Пристрої")
-    tap("Код цього телефона")
+    tap("Показати QR-код")
     see(phone_id, exact=False)
     shot("2-code")
     tap("Назад")
@@ -190,11 +197,14 @@ def main():
     shot("4-devices")
 
     tap("Папки")
-    tap("Медіа месенджерів")
+    tap("Додати папку")
+    see("Що синхронізувати")
+    shot("5a-sheet")
+    tap("Месенджери")
     see("WhatsApp медіа")
     shot("5-messengers")
     tap("Додати: 3")
-    see("Чекаю, доки папку приймуть", 60)
+    see("Очікує підтвердження", 60)
     shot("6-waiting")
 
     pending = wait("сервер отримав 3 папки", lambda: (p := api("GET", "/rest/cluster/pending/folders")) and len(p) == 3 and p, 60)
@@ -226,7 +236,7 @@ def main():
     tap("Назад")
 
     tap("Viber фото")
-    see("Має все", 30)
+    see("Усі файли на місці", 30)
     shot("8-folder")
     tap("Назад")
 
@@ -235,17 +245,17 @@ def main():
     open(HOME + "/docs/hello.txt", "w").write("hi")
     api("PUT", "/rest/config/folders/docs-1",
         {"id": "docs-1", "label": "Docs", "path": HOME + "/docs", "devices": [{"deviceID": phone_id}]})
-    see("пропонує папку «Docs»", 60)
+    see("Нова папка «Docs»", 60)
     shot("9-offer")
     tap("Прийняти")
-    tap("Нова папка")
+    tap("Створити папку")
     tap("Створити")
     tap("Вибрати «Docs»")
     tap("Додати папку")
     wait("файл із сервера на телефоні", lambda: "hi" in adb("shell", "cat /sdcard/Docs/hello.txt", check=False), 90)
 
     tap("Налаштування")
-    see("Лише через Wi‑Fi")
+    see("Лише через Wi-Fi")
     shot("10-settings")
 
     # Умови: без Wi-Fi ядро зупиняється, з Wi-Fi повертається.
@@ -253,7 +263,7 @@ def main():
     adb("shell", "svc", "wifi", "disable")
     wait("без Wi-Fi синхронізація чекає", lambda: "чекаю: WIFI" in log(), 60)
     tap("Папки")
-    see("Чекаю на Wi")
+    see("Очікування Wi-Fi")
     shot("11-no-wifi")
     adb("shell", "svc", "wifi", "enable")
     wait("з Wi-Fi повертається", lambda: "API готовий" in log(), 90)
@@ -271,18 +281,31 @@ def main():
     # Оновлення із застосунку: без діалогів, зі збереженням даних і автозапуском після.
     tap("Папки")
     adb("logcat", "-c")
-    see("Оновити до 0.2.999999")
+    see("Оновити до 0.3.999999")
     shot("12a-update")
-    tap("Оновити до 0.2.999999")
-    wait("нову версію встановлено", lambda: "versionCode=999999" in adb("shell", "dumpsys", "package", PKG), 90)
-    wait("ядро піднялося після оновлення", lambda: "API готовий" in log(), 60)
+    updated = lambda: "versionCode=999999" in adb("shell", "dumpsys", "package", PKG)
+    tap("Налаштування")
+    tap("Автоматичне оновлення")
+    see("Зараз лише Wi-Fi")
+    shot("12b-update-settings")
+    adb("shell", "svc", "wifi", "disable")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(100)
+    assert not updated(), "оновилося через мобільний інтернет без дозволу"
+    adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+    tap("Оновлення через усі мережі")
+    see("Wi-Fi та мобільний інтернет")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    wait("нову версію встановлено", updated, 150)
+    adb("shell", "svc", "wifi", "enable")
+    wait("ядро піднялося після оновлення", lambda: "API готовий" in log(), 90)
     assert phone_id in log(), "після оновлення змінився ID пристрою"
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     see("Усе синхронізовано", 60)
     tap("Налаштування")
     for _ in range(3):
         scroll()
-    see("Новіших версій не знайдено")
+    see("Встановлено останню версію")
     shot("13-updated")
 
     adb("reboot")

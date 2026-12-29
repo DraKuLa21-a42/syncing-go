@@ -36,6 +36,20 @@ class Settings private constructor(context: Context) {
     val chargingOnly = Toggle(prefs, "charging_only", false)
     val autostart = Toggle(prefs, "autostart", true)
     val autoUpdate = Toggle(prefs, "auto_update", false)
+    /** Автоматичне завантаження оновлень і через мобільний інтернет. */
+    val updateAnyNetwork = Toggle(prefs, "update_any_network", false)
+    val onboarded = Toggle(prefs, "onboarded", false)
+    val systemColors = Toggle(prefs, "system_colors", false)
+
+    private val themeState = MutableStateFlow(
+        ThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM,
+    )
+    val theme: StateFlow<ThemeMode> = themeState
+
+    fun setTheme(mode: ThemeMode) {
+        prefs.edit().putString("theme", mode.name).apply()
+        themeState.value = mode
+    }
 
     companion object {
         @Volatile private var instance: Settings? = null
@@ -45,6 +59,8 @@ class Settings private constructor(context: Context) {
         }
     }
 }
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class Blocker { WIFI, CHARGER }
 

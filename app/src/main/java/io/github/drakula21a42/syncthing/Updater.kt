@@ -53,25 +53,31 @@ object Updater {
 
     @Volatile var uiVisible = false
     @Volatile private var checkedAt = 0L
+    @Volatile private var attemptedAt = 0L
     private val lock = Mutex()
 
-    /** Цикл у фоновій службі: перевірити, а далі повідомити або встановити. */
+    /**
+     * Цикл у фоновій службі. Перевіряє GitHub двічі на добу, а умови для
+     * встановлення щохвилини, щоб зміна мережі чи налаштувань діяла одразу.
+     */
     suspend fun watch(context: Context) {
+        val settings = Settings.of(context)
         delay(30_000)
         while (true) {
-            check(context)
-            val found = (state.value as? UpdateState.Available)?.release
-            if (found != null) {
-                val silent = Settings.of(context).autoUpdate.flow.value && canInstall(context)
-                if (silent && unmetered(context)) {
+            val now = System.currentTimeMillis()
+            if (now - checkedAt > CHECK_INTERVAL_MS && now - attemptedAt > STALE_MS) check(context)
+            val found = state.value as? UpdateState.Available
+            // Після невдачі нова спроба лише з наступною перевіркою, щоб не витрачати трафік.
+            if (found != null && found.problem == null) {
+                if (settings.autoUpdate.flow.value && canInstall(context)) {
+                    val network = settings.updateAnyNetwork.flow.value || unmetered(context)
                     // Встановлення закриває застосунок, тому не робимо цього під руками в користувача.
-                    while (uiVisible) delay(60_000)
-                    install(context, found)
+                    if (network && !uiVisible) install(context, found.release)
                 } else {
-                    notifyAvailable(context, found)
+                    notifyAvailable(context, found.release)
                 }
             }
-            delay(CHECK_INTERVAL_MS)
+            delay(60_000)
         }
     }
 
@@ -83,6 +89,7 @@ object Updater {
         if (!lock.tryLock()) return
         try {
             state.value = UpdateState.Checking
+            attemptedAt = System.currentTimeMillis()
             val latest = withContext(Dispatchers.IO) { runCatching { fetchLatest() } }
             latest.onSuccess { release ->
                 checkedAt = System.currentTimeMillis()
@@ -178,7 +185,7 @@ object Updater {
             val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
             if (received != release.size || (release.sha256 != null && sha256 != release.sha256)) {
                 target.delete()
-                throw IOException("Файл оновлення пошкоджений, спробуй ще раз")
+                throw IOException("Файл оновлення пошкоджений, спробуйте ще раз")
             }
             return target
         } finally {
@@ -219,7 +226,7 @@ object Updater {
     private fun notifyAvailable(context: Context, release: Release) {
         val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         if (prefs.getInt("notified", 0) >= release.code) return
-        notify(context, "Є оновлення ${release.version}", Intent(context, MainActivity::class.java))
+        notify(context, "Доступна версія ${release.version}", Intent(context, MainActivity::class.java))
         prefs.edit().putInt("notified", release.code).apply()
     }
 
@@ -234,9 +241,9 @@ object Updater {
         manager.notify(
             NOTIFICATION,
             Notification.Builder(context, CHANNEL)
-                .setSmallIcon(R.drawable.ic_sync)
+                .setSmallIcon(R.drawable.ic_update)
                 .setContentTitle(title)
-                .setContentText("Натисни, щоб оновити")
+                .setContentText("Торкніться, щоб оновити")
                 .setContentIntent(intent)
                 .setAutoCancel(true)
                 .build(),

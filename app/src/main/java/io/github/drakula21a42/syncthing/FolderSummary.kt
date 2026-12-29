@@ -21,21 +21,21 @@ fun summarize(folder: Folder, status: FolderStatus?, remotes: List<Remote>): Fol
         FolderSummary(folder, status, remotes, text, tone, progress)
 
     if (folder.paused) return result("Призупинено", Tone.WAIT)
-    if (status == null) return result("Завантажую стан", Tone.WAIT)
+    if (status == null) return result("Отримання стану", Tone.WAIT)
     if (status.error.isNotBlank()) return result(explainFolderError(status.error), Tone.ERROR)
     when (status.state) {
-        "scanning", "scan-waiting", "starting" -> return result("Перевіряю файли", Tone.ACTIVE)
+        "scanning", "scan-waiting", "starting" -> return result("Перевірка файлів", Tone.ACTIVE)
         "syncing", "sync-preparing", "sync-waiting" -> {
             val done = if (status.globalBytes > 0) 1f - status.needBytes.toFloat() / status.globalBytes else null
-            return result("Отримую, лишилося ${formatBytes(status.needBytes)}", Tone.ACTIVE, done?.coerceIn(0f, 1f))
+            return result("Отримання, залишилося ${formatBytes(status.needBytes)}", Tone.ACTIVE, done?.coerceIn(0f, 1f))
         }
     }
     if (status.fileErrors > 0) {
         return result("Не вдалося синхронізувати ${files(status.fileErrors)}", Tone.ERROR)
     }
-    if (remotes.isEmpty()) return result("Ще не спільна з жодним пристроєм", Tone.WAIT)
+    if (remotes.isEmpty()) return result("Не під'єднано до жодного пристрою", Tone.WAIT)
     if (folder.type == FolderType.RECEIVE_ONLY && status.localChanges > 0) {
-        return result("На телефоні є власні зміни", Tone.WAIT)
+        return result("Є локальні зміни", Tone.WAIT)
     }
 
     val online = remotes.filter { it.connected }
@@ -44,15 +44,15 @@ fun summarize(folder: Folder, status: FolderStatus?, remotes: List<Remote>): Fol
 
     val accepted = online.filter { it.completion?.remoteState == "valid" }
     if (accepted.isEmpty()) {
-        return result("Чекаю, доки папку приймуть: ${online.joinToString { it.device.name }}", Tone.WAIT)
+        return result("Очікує підтвердження: ${online.joinToString { it.device.name }}", Tone.WAIT)
     }
     val behind = accepted.mapNotNull { it.completion }.filter { it.needItems > 0 }.minByOrNull { it.percent }
     if (behind != null) {
         val left = if (behind.needBytes > 0) formatBytes(behind.needBytes) else files(behind.needItems)
-        return result("Надсилаю, лишилося $left", Tone.ACTIVE, (behind.percent / 100).toFloat().coerceIn(0f, 1f))
+        return result("Надсилання, залишилося $left", Tone.ACTIVE, (behind.percent / 100).toFloat().coerceIn(0f, 1f))
     }
     if (folder.type != FolderType.SEND_ONLY && status.needItems > 0) {
-        return result("Чекаю на ${files(status.needItems)} з інших пристроїв", Tone.WAIT)
+        return result("Очікує ${files(status.needItems)} з інших пристроїв", Tone.WAIT)
     }
     return result("Синхронізовано", Tone.OK)
 }
@@ -65,7 +65,9 @@ private fun explainFolderError(error: String) = when {
     else -> error
 }
 
-fun files(count: Int) = "$count ${plural(count, "файл", "файли", "файлів")}"
+fun number(value: Int): String = String.format(Locale.forLanguageTag("uk"), "%,d", value)
+
+fun files(count: Int) = "${number(count)} ${plural(count, "файл", "файли", "файлів")}"
 
 fun plural(count: Int, one: String, few: String, many: String): String = when {
     count % 100 in 11..14 -> many
