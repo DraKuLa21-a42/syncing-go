@@ -135,7 +135,7 @@ object Updater {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 15_000
         connection.readTimeout = 30_000
-        connection.setRequestProperty("User-Agent", "syncthing-android-client")
+        connection.setRequestProperty("User-Agent", "syncing-go")
         return connection
     }
 

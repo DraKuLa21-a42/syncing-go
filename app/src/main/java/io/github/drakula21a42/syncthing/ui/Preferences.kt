@@ -43,7 +43,7 @@ import io.github.drakula21a42.syncthing.Settings
 import io.github.drakula21a42.syncthing.ThemeMode
 import io.github.drakula21a42.syncthing.Tone
 
-private const val SOURCE_URL = "https://github.com/DraKuLa21-a42/syncthing-android-client"
+private const val SOURCE_URL = "https://github.com/DraKuLa21-a42/syncing-go"
 
 private fun ThemeMode.title() = when (this) {
     ThemeMode.SYSTEM -> "Як у системі"

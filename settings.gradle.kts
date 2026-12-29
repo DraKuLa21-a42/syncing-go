@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "syncthing-android-client"
+rootProject.name = "syncing-go"
 include(":app")

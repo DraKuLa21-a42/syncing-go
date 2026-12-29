@@ -43,6 +43,14 @@ jobs:
         run: |
           scripts/build-core.sh arm64
           scripts/build-core.sh amd64
+      - name: Адреси оновлень відповідають
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          check() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/$1/releases/latest" | jq -er .tag_name; }
+          echo "За номером: $(check repositories/1516912398)"
+          # Версії до 0.3.16 питають за старою назвою й покладаються на переспрямування GitHub.
+          echo "За старою назвою: $(check repos/DraKuLa21-a42/syncthing-android-client)" || echo "::warning::Стара адреса не відповідає"
       - name: Ключ підпису
         id: key
         env:

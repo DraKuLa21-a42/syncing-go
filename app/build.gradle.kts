@@ -6,8 +6,9 @@ plugins {
 
 val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
 // Перевірка в емуляторі підставляє локальний сервер замість GitHub.
+// Номер репозиторію замість назви: він не змінюється після перейменування.
 val updateUrl = findProperty("updateUrl") as String?
-    ?: "https://api.github.com/repos/DraKuLa21-a42/syncthing-android-client/releases/latest"
+    ?: "https://api.github.com/repositories/1516912398/releases/latest"
 val keystorePath: String? = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
 
 android {
