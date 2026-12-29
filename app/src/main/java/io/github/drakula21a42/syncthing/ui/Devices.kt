@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
@@ -38,6 +39,7 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import io.github.drakula21a42.syncthing.AppViewModel
 import io.github.drakula21a42.syncthing.DeviceView
+import io.github.drakula21a42.syncthing.R
 import io.github.drakula21a42.syncthing.Screen
 import io.github.drakula21a42.syncthing.Tone
 import java.io.IOException
@@ -89,7 +91,7 @@ fun DevicesTab(model: AppViewModel) {
             onClick = { model.open(Screen.NewDevice()) },
             leading = { Icon(Icons.Filled.Add, null) },
         )
-        Line("Код цього телефона", data.me.name, onClick = { model.open(Screen.MyCode) })
+        Line("Код цього телефона", data.me.name, onClick = { model.open(Screen.MyCode) }, leading = { Icon(painterResource(R.drawable.ic_devices), null) })
     }
 }
 
@@ -100,7 +102,7 @@ private fun describe(view: DeviceView): String {
     val seen = view.lastSeen ?: Instant.EPOCH
     if (seen.epochSecond <= 0) return "Ще не з'єднувалися"
     val format = DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm").withZone(ZoneId.systemDefault())
-    return "Був у мережі ${format.format(seen)}"
+    return "Не в мережі. Останній зв'язок: ${format.format(seen)}"
 }
 
 @Composable

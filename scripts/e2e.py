@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 APK, SERVER = sys.argv[1], sys.argv[2]
 PKG = "io.github.drakula21a42.syncthing"
 HOME = tempfile.mkdtemp()
+server = None
 FILES = {
     "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/a.jpg": True,
     "Android/media/com.whatsapp/WhatsApp/Media/.Statuses/status.jpg": False,
@@ -112,7 +113,8 @@ def main():
     env = dict(os.environ, HOME=HOME, STHOMEDIR=HOME + "/st", STNOBROWSER="1", STNOUPGRADE="1",
                STGUIADDRESS=f"unix://{HOME}/api", STGUIAPIKEY="test")
     server_log = open(HOME + "/log", "w")
-    subprocess.Popen([SERVER, "serve"], env=env, stdout=server_log, stderr=server_log)
+    global server
+    server = subprocess.Popen([SERVER, "serve"], env=env, stdout=server_log, stderr=server_log)
     wait("сервер запущено", lambda: os.path.exists(HOME + "/api"))
     time.sleep(2)
     server_id = api("GET", "/rest/system/status")["myID"]
@@ -147,12 +149,12 @@ def main():
     write("Адреси", ",tcp://10.0.2.2:22000")
     shot("3-new-device")
     tap("Додати пристрій")
-    see("Ще не з'єднувалися", 20)
+    see("Server", 20, exact=True)
 
     offer = wait("сервер бачить телефон", lambda: api("GET", "/rest/cluster/pending/devices").get(phone_id), 90)
     assert offer["name"] != "localhost", "телефон не отримав зрозумілого імені"
     api("PUT", f"/rest/config/devices/{phone_id}", {"deviceID": phone_id, "name": "Phone"})
-    see("У мережі", 120)
+    see("У мережі", 120, exact=True)
     shot("4-devices")
 
     tap("Папки")
@@ -242,5 +244,7 @@ except Exception as e:
     print(adb("logcat", "-d", "-t", "120", "-s", "STClient:*", "AndroidRuntime:*", check=False))
     sys.exit(1)
 finally:
-    subprocess.run(["pkill", "-f", SERVER])
+    if server:
+        server.terminate()
+        server.wait(30)
     shutil.rmtree(HOME, ignore_errors=True)
