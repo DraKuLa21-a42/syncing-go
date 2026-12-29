@@ -1,0 +1,17 @@
+diff --git a/lib/scanner/walk.go b/lib/scanner/walk.go
+index 105307d..ab096e6 100644
+--- a/lib/scanner/walk.go
++++ b/lib/scanner/walk.go
+@@ -638,6 +638,12 @@ func (w *walker) applyNormalization(path, normPath string, info fs.FileInfo) (st
+ 		return normPath, nil
+ 	}
+ 	if w.Filesystem.SameFile(info, normInfo) {
++		if build.IsAndroid {
++			// Android's shared storage ignores normalization on lookup, so the
++			// file is already reachable by its normalized name. Renaming it would
++			// change files that belong to other apps.
++			return normPath, nil
++		}
+ 		// With some filesystems (ZFS), if there is an un-normalized path and you ask whether the normalized
+ 		// version exists, it responds with true. Therefore we need to check fs.SameFile as well.
+ 		// In this case, a call to Rename won't do anything, so we have to rename via a temp file.

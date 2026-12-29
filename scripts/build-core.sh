@@ -13,6 +13,7 @@ ndk=${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}
 src=$(mktemp -d)
 git clone --quiet --depth 1 --branch "$version" https://github.com/syncthing/syncthing "$src"
 cd "$src"
+git apply --verbose "$root"/patches/*.patch
 # Генератори запускаються на машині збірки, тому готуємо їх до ввімкнення крос-компіляції.
 go run build.go assets
 # checklinkname=0: бібліотека anet (перелік мереж на Android) бере внутрішню змінну пакета net.

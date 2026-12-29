@@ -4,7 +4,7 @@
 Усе робиться через інтерфейс, як робив би користувач: додати пристрій, вибрати
 папки месенджерів, дочекатися файлів на «сервері».
 """
-import base64, json, os, re, shutil, socket, subprocess, sys, tempfile, time
+import base64, json, os, re, shutil, socket, subprocess, sys, tempfile, time, unicodedata
 import xml.etree.ElementTree as ET
 
 APK, SERVER = sys.argv[1], sys.argv[2]
@@ -18,6 +18,11 @@ FILES = {
     "Pictures/Telegram/b.jpg": True,
     "Pictures/Viber/c.jpg": True,
 }
+
+# Назва в розкладеній формі Unicode: так файли називають macOS та iPhone.
+DOCS = "/sdcard/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents"
+NAME = "Тест й ї.pdf"
+DECOMPOSED = unicodedata.normalize("NFD", NAME)
 
 
 def adb(*args, check=True):
@@ -124,6 +129,7 @@ def main():
     for path in FILES:
         d = "/sdcard/" + os.path.dirname(path)
         adb("shell", f"mkdir -p '{d}' && echo '{path}' > '/sdcard/{path}'")
+    adb("shell", f"mkdir -p '{DOCS}' && echo doc > '{DOCS}/{DECOMPOSED}'")
     adb("shell", "appops", "set", "--uid", PKG, "MANAGE_EXTERNAL_STORAGE", "allow")
     adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c")
@@ -178,11 +184,20 @@ def main():
     wait("файли месенджерів на сервері", lambda: wanted <= received(), 120)
     extra = {os.path.basename(p) for p, ok in FILES.items() if not ok} & received()
     assert not extra, f"потрапило зайве: {extra}"
+    wait("документ із розкладеною назвою на сервері", lambda: NAME in received(), 30)
     see("Усе синхронізовано", 60)
     shot("7-synced")
 
     adb("shell", "echo new > /sdcard/Pictures/Viber/new.jpg")
     wait("нове фото надіслано саме", lambda: "new.jpg" in received(), 90)
+
+    tap("WhatsApp медіа")
+    tap("Перевірити")
+    time.sleep(5)
+    names = adb("shell", f"ls '{DOCS}'").split("\n")
+    assert names[0] == DECOMPOSED, f"ядро перейменувало чужий файл: {names}"
+    assert NAME in received(), "повторна перевірка видалила документ на сервері"
+    tap("Назад")
 
     tap("Viber фото")
     see("Має все", 30)

@@ -37,7 +37,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: app/src/main/jniLibs
-          key: core-${{ hashFiles('SYNCTHING_VERSION', 'scripts/build-core.sh') }}
+          key: core-${{ hashFiles('SYNCTHING_VERSION', 'scripts/build-core.sh', 'patches/*') }}
       - name: Збірка ядра Syncthing
         if: steps.core.outputs.cache-hit != 'true'
         run: |
