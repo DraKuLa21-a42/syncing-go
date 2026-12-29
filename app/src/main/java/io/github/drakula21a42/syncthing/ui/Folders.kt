@@ -213,9 +213,9 @@ fun FolderDetailsScreen(model: AppViewModel, id: String) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ model.act { rescan(id) } }, enabled = !folder.paused && !model.busy) { Text("Перевірити зараз") }
+            Button({ model.act { rescan(id) } }, enabled = !folder.paused && !model.busy) { Text("Перевірити", maxLines = 1) }
             OutlinedButton({ model.act { setFolderPaused(id, !folder.paused) } }, enabled = !model.busy) {
-                Text(if (folder.paused) "Продовжити" else "Призупинити")
+                Text(if (folder.paused) "Продовжити" else "Призупинити", maxLines = 1)
             }
         }
         if (errors.isNotEmpty()) {
