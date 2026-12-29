@@ -15,7 +15,8 @@ git clone --quiet --depth 1 --branch "$version" https://github.com/syncthing/syn
 cd "$src"
 # Генератори запускаються на машині збірки, тому готуємо їх до ввімкнення крос-компіляції.
 go run build.go assets
-CGO_ENABLED=1 CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
+# checklinkname=0: бібліотека anet (перелік мереж на Android) бере внутрішню змінну пакета net.
+EXTRA_LDFLAGS="-checklinkname=0" CGO_ENABLED=1 CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
   go run build.go -goos android -goarch "$arch" -no-upgrade -version "$version" \
   -cc "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${triple}30-clang" \
   -build-out "$src/out" build syncthing
