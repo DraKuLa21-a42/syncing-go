@@ -9,16 +9,19 @@ data class SyncStatus(
     val percent: Int? = null,
 )
 
-data class Pace(val percent: Int?, val bytesPerSecond: Long?)
+data class Pace(val percent: Int?, val left: Long, val bytesPerSecond: Long?)
 
 /**
- * Рахує частку й швидкість поточного передавання.
+ * Рахує частку, залишок і швидкість поточного передавання.
  *
  * Відсоток береться від обсягу цього передавання, а не всієї папки: інакше одне
- * нове відео у великій папці завжди показувало б 99%.
+ * нове відео у великій папці завжди показувало б 99%. Інший пристрій часто
+ * підтверджує файл лише цілком, тому між підтвердженнями рахуємо байти,
+ * які вже пройшли мережею.
  */
 class TransferMeter {
     private var done = 0L
+    private var unconfirmed = 0L
     private var left: Long? = null
     private var traffic = 0L
     private var at = 0L
@@ -26,27 +29,35 @@ class TransferMeter {
 
     fun reset() {
         done = 0
+        unconfirmed = 0
         left = null
         speed = null
     }
 
-    fun update(nowLeft: Long, nowTraffic: Long, nowMs: Long): Pace {
+    /** peers: на скільки пристроїв ділиться трафік. */
+    fun update(nowLeft: Long, nowTraffic: Long, nowMs: Long, peers: Int = 1): Pace {
         left?.let { before ->
-            done += (before - nowLeft).coerceAtLeast(0)
+            val confirmed = (before - nowLeft).coerceAtLeast(0)
+            val passed = (nowTraffic - traffic).coerceAtLeast(0)
+            done += confirmed
+            unconfirmed = (unconfirmed + passed / peers.coerceAtLeast(1) - confirmed).coerceAtLeast(0)
             val elapsed = nowMs - at
             // Після паузи з вимкненим екраном середня швидкість нічого не каже про поточну.
             if (elapsed > MAX_GAP_MS) {
                 speed = null
             } else if (elapsed > 0) {
-                val current = (nowTraffic - traffic).coerceAtLeast(0) * 1000 / elapsed
+                val current = passed * 1000 / elapsed
                 speed = speed?.let { (it + current) / 2 } ?: current
             }
         }
         left = nowLeft
         traffic = nowTraffic
         at = nowMs
-        val percent = if (nowLeft > 0) (done * 100.0 / (done + nowLeft)).toInt().coerceIn(0, 99) else null
-        return Pace(percent, speed)
+        if (nowLeft <= 0) return Pace(null, 0, speed)
+        // Доки все не підтверджено, 100% не показуємо.
+        val estimated = nowLeft - unconfirmed.coerceAtMost(nowLeft * 99 / 100)
+        val total = done + nowLeft
+        return Pace(((total - estimated) * 100.0 / total).toInt().coerceIn(0, 99), estimated, speed)
     }
 }
 
@@ -77,13 +88,16 @@ fun syncStatus(state: CoreState, data: Snapshot, pace: Pace?): SyncStatus {
             transfers.none { it.sending } -> "Отримання"
             else -> "Синхронізація"
         }
-        val bytes = transfers.sumOf { it.bytes }
+        val bytes = pace?.left ?: transfers.sumOf { it.bytes }
         val left = if (bytes > 0) formatBytes(bytes) else files(transfers.sumOf { it.items })
         val speed = pace?.bytesPerSecond?.takeIf { it >= MIN_SPEED }?.let { " · ${formatBytes(it)}/с" }.orEmpty()
         return SyncStatus(
             title = pace?.percent?.let { "$name · $it%" } ?: name,
             text = "Залишилося $left$speed",
-            lines = lines(folders.filter { it.transfer != null } + failed),
+            // Без обсягів: вони підтверджені, а загальний залишок оцінено, тому числа розходилися б.
+            lines = lines(folders.filter { it.transfer != null } + failed) {
+                it.transfer?.let { part -> if (part.sending) "Надсилання" else "Отримання" } ?: it.text
+            },
             busy = true,
             percent = pace?.percent,
         )
@@ -105,8 +119,8 @@ fun syncStatus(state: CoreState, data: Snapshot, pace: Pace?): SyncStatus {
     }
 }
 
-private fun lines(folders: List<FolderSummary>): List<String> {
-    val shown = folders.take(MAX_LINES).map { "${it.folder.label} · ${it.text}" }
+private fun lines(folders: List<FolderSummary>, describe: (FolderSummary) -> String = { it.text }): List<String> {
+    val shown = folders.take(MAX_LINES).map { "${it.folder.label} · ${describe(it)}" }
     return if (folders.size > MAX_LINES) shown + "Ще папок: ${folders.size - MAX_LINES}" else shown
 }
 

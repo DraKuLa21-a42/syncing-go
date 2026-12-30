@@ -93,10 +93,12 @@ class CoreService : Service() {
         do {
             val status = runCatching {
                 val data = api.snapshot(state.myId)
-                val left = data.folders.mapNotNull { it.transfer }.sumOf { it.bytes }
-                val transferring = data.folders.any { it.transfer != null }
-                val pace = if (transferring) {
-                    meter.update(left, api.traffic(), SystemClock.elapsedRealtime())
+                val transfers = data.folders.mapNotNull { it.transfer }
+                val pace = if (transfers.isNotEmpty()) {
+                    meter.update(
+                        transfers.sumOf { it.bytes }, api.traffic(), SystemClock.elapsedRealtime(),
+                        transfers.maxOf { it.peers },
+                    )
                 } else {
                     meter.reset()
                     null

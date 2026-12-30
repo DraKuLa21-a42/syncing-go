@@ -7,7 +7,7 @@ enum class Tone { OK, ACTIVE, WAIT, ERROR }
 data class Remote(val device: Device, val connected: Boolean, val completion: Completion?)
 
 /** Що саме зараз передається і скільки ще лишилося. */
-data class Transfer(val sending: Boolean, val bytes: Long, val items: Int)
+data class Transfer(val sending: Boolean, val bytes: Long, val items: Int, val peers: Int = 1)
 
 /** Стан папки людською мовою: і на телефоні, і на пристроях, з якими вона спільна. */
 data class FolderSummary(
@@ -53,12 +53,13 @@ fun summarize(folder: Folder, status: FolderStatus?, remotes: List<Remote>): Fol
     if (accepted.isEmpty()) {
         return result("Очікує підтвердження: ${online.joinToString { it.device.name }}", Tone.WAIT)
     }
-    val behind = accepted.mapNotNull { it.completion }.filter { it.needItems > 0 }.minByOrNull { it.percent }
+    val receivers = accepted.mapNotNull { it.completion }.filter { it.needItems > 0 }
+    val behind = receivers.minByOrNull { it.percent }
     if (behind != null) {
         val left = if (behind.needBytes > 0) formatBytes(behind.needBytes) else files(behind.needItems)
         return result(
             "Надсилання, залишилося $left", Tone.ACTIVE, (behind.percent / 100).toFloat().coerceIn(0f, 1f),
-            Transfer(sending = true, behind.needBytes, behind.needItems),
+            Transfer(sending = true, behind.needBytes, behind.needItems, receivers.size),
         )
     }
     if (folder.type != FolderType.SEND_ONLY && status.needItems > 0) {
