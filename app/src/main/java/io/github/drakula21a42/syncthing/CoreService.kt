@@ -257,6 +257,8 @@ class CoreService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
+            // Без власної групи Android складає його разом зі сповіщенням про оновлення й ховає смугу прогресу.
+            .setGroup(CHANNEL)
             .apply {
                 if (status.busy) setProgress(100, status.percent ?: 0, status.percent == null)
                 if (status.lines.isNotEmpty()) {
