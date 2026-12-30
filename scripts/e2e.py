@@ -50,10 +50,18 @@ def log():
 def notification():
     """Заголовок, текст і прогрес постійного сповіщення служби."""
     dump = adb("shell", "dumpsys", "notification", "--noredact")
+    text = ""
     for record in dump.split("NotificationRecord(")[1:]:
         if f"pkg={PKG} " in record and "id=1 " in record:
-            return " | ".join(re.findall(r"android\.(?:title|text|bigText|progress)=\w+ \((.*?)\)\n", record, re.S))
-    return ""
+            text = " | ".join(re.findall(r"android\.(?:title|text|bigText|progress)=\w+ \((.*?)\)\n", record, re.S))
+            break
+    if text != notification.last:
+        print("Сповіщення:", text.replace("\n", " / "), flush=True)
+        notification.last = text
+    return text
+
+
+notification.last = None
 
 
 def nodes():
@@ -247,7 +255,6 @@ def main():
     adb("shell", "cmd", "statusbar", "expand-notifications")
     time.sleep(3)
     shot("7a-progress")
-    print("Сповіщення:", notification())
     adb("shell", "cmd", "statusbar", "collapse")
     api("PATCH", "/rest/config/options", {"maxRecvKbps": 0, "limitBandwidthInLan": False})
     wait("великий файл на сервері", lambda: "big.bin" in received(), 120)
@@ -350,7 +357,8 @@ except Exception as e:
     print("ПОМИЛКА:", e)
     print([n.get("text") for n in nodes() if n.get("text")])
     shot("error")
-    print(adb("logcat", "-d", "-t", "120", "-s", "STClient:*", "AndroidRuntime:*", check=False))
+    lines = adb("logcat", "-d", "-s", "STClient:*", "AndroidRuntime:*", check=False).splitlines()
+    print("\n".join(lines[-120:]))
     sys.exit(1)
 finally:
     if server:
