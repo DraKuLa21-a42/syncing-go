@@ -202,6 +202,12 @@ class CoreApi(private val socketFile: File, private val apiKey: String) {
         }
     }
 
+    /** Скільки байтів ядро передало в обидва боки від запуску. */
+    fun traffic(): Long {
+        val total = get("/rest/system/connections").getJSONObject("total")
+        return total.optLong("inBytesTotal") + total.optLong("outBytesTotal")
+    }
+
     fun lastSeen(): Map<String, Instant> {
         val json = get("/rest/stats/device")
         return json.keys().asSequence().associateWith { id ->

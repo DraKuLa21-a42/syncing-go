@@ -34,15 +34,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.drakula21a42.syncthing.Blocker
 import io.github.drakula21a42.syncthing.Conditions
 import io.github.drakula21a42.syncthing.CoreService
 import io.github.drakula21a42.syncthing.CoreState
 import io.github.drakula21a42.syncthing.R
 import io.github.drakula21a42.syncthing.Snapshot
 import io.github.drakula21a42.syncthing.Tone
-import io.github.drakula21a42.syncthing.files
-import io.github.drakula21a42.syncthing.plural
+import io.github.drakula21a42.syncthing.headline
 
 private enum class Link { SOLID, MOVING, BROKEN }
 
@@ -57,24 +55,9 @@ fun Overview(state: CoreState, data: Snapshot?, onAddDevice: () -> Unit, onAddFo
     val devices = data?.devices.orEmpty()
     val failed = folders.count { it.tone == Tone.ERROR }
     val active = folders.count { it.tone == Tone.ACTIVE }
-    val waiting = folders.count { it.tone == Tone.WAIT }
     val online = devices.count { it.connection?.connected == true }
 
-    val (title, detail) = when {
-        state is CoreState.Stopped -> "Синхронізацію вимкнено" to "Файли не оновлюються"
-        state is CoreState.Failed -> "Помилка запуску" to state.message
-        state is CoreState.Waiting && state.blocker == Blocker.WIFI -> "Очікування Wi-Fi" to "Мобільний інтернет не використовується"
-        state is CoreState.Waiting -> "Очікування заряджання" to "Синхронізація почнеться після під'єднання до живлення"
-        state is CoreState.Starting || data == null -> "Запуск" to "Це займе кілька секунд"
-        devices.isEmpty() -> "Під'єднайте перший пристрій" to "Сервер, комп'ютер або інший телефон із Syncthing"
-        folders.isEmpty() -> "Додайте першу папку" to "Її вміст з'явиться на під'єднаних пристроях"
-        failed > 0 -> "Потрібна увага" to "Папок із помилкою: $failed"
-        active > 0 -> "Синхронізація" to "Папок у роботі: $active з ${folders.size}"
-        waiting == folders.size -> "Очікування" to if (online == 0) "Пристрої не в мережі" else "Причину вказано біля кожної папки"
-        waiting > 0 -> "Частково синхронізовано" to "Папок в очікуванні: $waiting з ${folders.size}"
-        else -> "Усе синхронізовано" to
-            "${files(folders.sumOf { it.status?.localFiles ?: 0 })} у ${folders.size} ${plural(folders.size, "папці", "папках", "папках")}"
-    }
+    val (title, detail) = headline(state, data)
     val link = when {
         state !is CoreState.Running || online == 0 -> Link.BROKEN
         active > 0 -> Link.MOVING
