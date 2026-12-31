@@ -3,11 +3,16 @@
 
 Усе робиться через інтерфейс, як робив би користувач: додати пристрій, вибрати
 папки месенджерів, дочекатися файлів на «сервері».
-"""
-import base64, functools, hashlib, http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, unicodedata
-import xml.etree.ElementTree as ET
 
-APK, UPDATE, SERVER = sys.argv[1:4]
+Дві незалежні частини виконуються паралельно на окремих емуляторах:
+  sync    додавання пристрою, папки, сповіщення, умови роботи, збій ядра;
+  update  оновлення із застосунку та автозапуск після перезавантаження.
+"""
+import base64, functools, hashlib, http.server, io, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, unicodedata
+import xml.etree.ElementTree as ET
+from PIL import Image
+
+PART, APK, UPDATE, SERVER = sys.argv[1:5]
 PKG = "io.github.drakula21a42.syncthing"
 HOME = tempfile.mkdtemp()
 server = None
@@ -86,10 +91,27 @@ def see(text, seconds=30, exact=False):
     return wait(f"на екрані «{text}»", lambda: find(text, exact), seconds)
 
 
-def scroll():
+def scroll(up=False):
     width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
     x = str(width // 2)
-    adb("shell", "input", "swipe", x, str(height * 65 // 100), x, str(height * 25 // 100), "300")
+    low, high = str(height * 65 // 100), str(height * 25 // 100)
+    adb("shell", "input", "swipe", x, high if up else low, x, low if up else high, "300")
+
+
+def reveal(text, seconds=60):
+    """Гортає вниз і вгору, доки не побачить текст: місце рядка залежить від вмісту екрана."""
+    step = -1
+
+    def look():
+        nonlocal step
+        if find(text, exact=False):
+            return True
+        step += 1
+        if step:
+            scroll(up=(step - 1) // 5 % 2 == 1)
+        return False
+
+    return wait(f"на екрані «{text}»", look, seconds)
 
 
 def tap(text, exact=True):
@@ -120,8 +142,14 @@ def write(field, value):
 def shot(name):
     """Знімок екрана в журнал збірки, щоб вигляд можна було переглянути без телефона."""
     png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout
-    jpg = subprocess.run(["convert", "png:-", "-resize", "400x", "-quality", "72", "jpg:-"], input=png, capture_output=True).stdout
-    data = base64.b64encode(jpg).decode()
+    try:
+        image = Image.open(io.BytesIO(png)).convert("RGB")
+    except OSError as e:
+        print(f"Знімка {name} немає: {e}", flush=True)
+        return
+    jpg = io.BytesIO()
+    image.resize((400, image.height * 400 // image.width)).save(jpg, "JPEG", quality=72)
+    data = base64.b64encode(jpg.getvalue()).decode()
     for i in range(0, len(data), 4000):
         print(f"SHOT {name} {data[i:i + 4000]}")
     sys.stdout.flush()
@@ -155,7 +183,12 @@ def serve_update():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 
-def main():
+def received():
+    return {f for _, _, fs in os.walk(HOME + "/sync") for f in fs}
+
+
+def start():
+    """Сервер на машині збірки та застосунок з усіма дозволами. Повертає ID обох."""
     serve_update()
     env = dict(os.environ, HOME=HOME, STHOMEDIR=HOME + "/st", STNOBROWSER="1", STNOUPGRADE="1",
                STGUIADDRESS=f"unix://{HOME}/api", STGUIAPIKEY="test")
@@ -188,17 +221,11 @@ def main():
     phone_id = re.search(r"device=([A-Z0-9-]{63})", log()).group(1)
     see("Під'єднайте перший пристрій")
     shot("1-start")
+    return server_id, phone_id
 
-    tap("Пристрої")
-    tap("Показати QR-код")
-    see(phone_id, exact=False)
-    shot("2-code")
-    tap("Назад")
-    tap("Додати пристрій")
-    write("ID пристрою", "WRONG")
-    tap("Додати пристрій")
-    see("Це не схоже на ID", 10)
-    tap("Назад")
+
+def pair(server_id, phone_id):
+    """Додає пристрій і папки месенджерів через інтерфейс і чекає на файли."""
     tap("Додати пристрій")
     write("ID пристрою", server_id)
     write("Назва", "Server")
@@ -230,9 +257,6 @@ def main():
         api("PUT", f"/rest/config/folders/{fid}",
             {"id": fid, "label": label, "path": f"{HOME}/sync/{label}", "devices": [{"deviceID": phone_id}]})
 
-    def received():
-        return {f for _, _, fs in os.walk(HOME + "/sync") for f in fs}
-
     wanted = {os.path.basename(p) for p, ok in FILES.items() if ok}
     wait("файли месенджерів на сервері", lambda: wanted <= received(), 120)
     extra = {os.path.basename(p) for p, ok in FILES.items() if not ok} & received()
@@ -240,6 +264,20 @@ def main():
     wait("документ із розкладеною назвою на сервері", lambda: NAME in received(), 30)
     see("Усе синхронізовано", 60)
     shot("7-synced")
+
+
+def sync(server_id, phone_id):
+    tap("Пристрої")
+    tap("Показати QR-код")
+    see(phone_id, exact=False)
+    shot("2-code")
+    tap("Назад")
+    tap("Додати пристрій")
+    write("ID пристрою", "WRONG")
+    tap("Додати пристрій")
+    see("Це не схоже на ID", 10)
+    tap("Назад")
+    pair(server_id, phone_id)
 
     adb("shell", "echo new > /sdcard/Pictures/Viber/new.jpg")
     wait("нове фото надіслано саме", lambda: "new.jpg" in received(), 90)
@@ -312,6 +350,11 @@ def main():
     time.sleep(3)
     shot("12-dark")
 
+
+def update(server_id, phone_id):
+    tap("Пристрої")
+    pair(server_id, phone_id)
+
     # Оновлення із застосунку: без діалогів, зі збереженням даних і автозапуском після.
     tap("Папки")
     adb("logcat", "-c")
@@ -319,14 +362,13 @@ def main():
     shot("12a-update")
     updated = lambda: "versionCode=999999" in adb("shell", "dumpsys", "package", PKG)
     tap("Налаштування")
-    scroll()
     tap("Автоматичне оновлення")
-    scroll()
-    see("Зараз лише Wi-Fi")
+    reveal("Зараз лише Wi-Fi")
     shot("12b-update-settings")
     adb("shell", "svc", "wifi", "disable")
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
-    time.sleep(100)
+    # Умови перевіряються кожні 10 секунд (updateTickMs), тож це щонайменше три спроби.
+    time.sleep(40)
     assert not updated(), "оновилося через мобільний інтернет без дозволу"
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     tap("Оновлення через усі мережі")
@@ -339,8 +381,7 @@ def main():
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     see("Усе синхронізовано", 60)
     tap("Налаштування")
-    scroll()
-    see("Встановлено останню версію")
+    reveal("Встановлено останню версію")
     shot("13-updated")
 
     adb("reboot")
@@ -348,13 +389,15 @@ def main():
     adb("wait-for-device")
     wait("Android завантажився", lambda: adb("shell", "getprop", "sys.boot_completed", check=False).strip() == "1", 180)
     wait("автозапуск після перезавантаження", lambda: "API готовий" in log(), 120)
-    print("УСПІХ")
 
 
 try:
-    main()
+    {"sync": sync, "update": update}[PART](*start())
+    print("УСПІХ")
 except Exception as e:
     print("ПОМИЛКА:", e)
+    # Причину видно на сторінці запуску, без пошуку в журналі.
+    print(f"::error title=Тест {PART}::" + str(e).replace("\n", " "), flush=True)
     print([n.get("text") for n in nodes() if n.get("text")])
     shot("error")
     lines = adb("logcat", "-d", "-s", "STClient:*", "AndroidRuntime:*", check=False).splitlines()

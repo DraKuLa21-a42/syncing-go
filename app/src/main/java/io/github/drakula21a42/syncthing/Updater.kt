@@ -77,7 +77,7 @@ object Updater {
                     notifyAvailable(context, found.release)
                 }
             }
-            delay(60_000)
+            delay(BuildConfig.UPDATE_TICK_MS)
         }
     }
 

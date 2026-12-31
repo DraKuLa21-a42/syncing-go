@@ -19,6 +19,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       signed: ${{ steps.key.outputs.signed }}
     steps:
@@ -69,16 +70,25 @@ jobs:
         run: |
           mkdir out
           build() { # файл, параметри Gradle
-            ./gradlew --no-daemon :app:assembleRelease "${@:2}"
+            ./gradlew :app:assembleRelease "${@:2}"
             cp app/build/outputs/apk/release/app-release.apk "out/$1.apk"
           }
           build arm64-v8a -Pabi=arm64-v8a
           # Тестові збірки не підписуємо справжнім ключем. Друга потрібна, щоб перевірити оновлення.
           unset KEYSTORE_FILE KEYSTORE_PASSWORD
-          build x86_64 -Pabi=x86_64 -PupdateUrl=http://10.0.2.2:8099/latest.json
-          BUILD_NUMBER=999999 build update -Pabi=x86_64 -PupdateUrl=http://10.0.2.2:8099/latest.json
+          # Lint уже перевірив цей самий код у першій збірці.
+          test=(-Pabi=x86_64 -PupdateUrl=http://10.0.2.2:8099/latest.json -PupdateTickMs=10000 -x lintVitalRelease)
+          build x86_64 "${test[@]}"
+          BUILD_NUMBER=999999 build update "${test[@]}"
           ls -l out
           unzip -l out/arm64-v8a.apk | grep '\.so$'
+      - name: Справжній ключ лише в APK для телефона
+        if: steps.key.outputs.signed == 'true'
+        run: |
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          cert() { "$signer" verify --print-certs "out/$1.apk" | grep -m1 'SHA-256 digest'; }
+          phone=$(cert arm64-v8a); first=$(cert x86_64); second=$(cert update)
+          [ -n "$phone" ] && [ "$first" = "$second" ] && [ "$phone" != "$first" ]
       - uses: actions/upload-artifact@v7
         with:
           name: apk
@@ -86,7 +96,14 @@ jobs:
 
   test:
     needs: build
+    name: test (${{ matrix.part }})
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      # Обидві частини доходять до кінця, щоб один запуск показав усі помилки.
+      fail-fast: false
+      matrix:
+        part: [sync, update]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -104,14 +121,15 @@ jobs:
           mkdir "$RUNNER_TEMP/syncthing"
           curl -fsSL "https://github.com/syncthing/syncthing/releases/download/$v/syncthing-linux-amd64-$v.tar.gz" |
             tar xz --strip-components=1 -C "$RUNNER_TEMP/syncthing"
-          command -v convert || { sudo apt-get update -q && sudo apt-get install -qy imagemagick; }
+          # Для знімків екрана. Не через apt: його дзеркало іноді віддає пакети по 18 хвилин.
+          pip install --quiet --target "$RUNNER_TEMP/python" pillow
       - name: Перевірка в емуляторі
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: python3 scripts/e2e.py out/x86_64.apk out/update.apk "$RUNNER_TEMP/syncthing/syncthing"
+          script: PYTHONPATH="$RUNNER_TEMP/python" python3 scripts/e2e.py ${{ matrix.part }} out/x86_64.apk out/update.apk "$RUNNER_TEMP/syncthing/syncthing"
 
   release:
     needs: [build, test]
