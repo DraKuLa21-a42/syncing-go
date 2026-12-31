@@ -48,6 +48,26 @@ def wait(what, check, seconds=60):
     raise RuntimeError("не дочекався: " + what)
 
 
+def wifi():
+    """Вмикає Wi-Fi і чекає на з'єднання: емулятор іноді довго лишається на мобільній мережі."""
+    adb("shell", "svc", "wifi", "enable")
+    retry = time.time() + 25
+
+    def connected():
+        nonlocal retry
+        if "Wifi is connected to" in adb("shell", "cmd", "wifi", "status", check=False):
+            return True
+        if time.time() > retry:
+            print("Емулятор не під'єднався до Wi-Fi, вмикаю його знову", flush=True)
+            adb("shell", "svc", "wifi", "disable")
+            time.sleep(2)
+            adb("shell", "svc", "wifi", "enable")
+            retry = time.time() + 25
+        return False
+
+    wait("емулятор у Wi-Fi", connected, 120)
+
+
 def log():
     return adb("logcat", "-d", "-s", "STClient")
 
@@ -215,6 +235,7 @@ def start():
     adb("shell", "appops", "set", "--uid", PKG, "MANAGE_EXTERNAL_STORAGE", "allow")
     adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow")
     adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
+    wifi()
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     wait("ядро працює", lambda: "API готовий" in log())
@@ -337,7 +358,7 @@ def sync(server_id, phone_id):
     tap("Папки")
     see("Очікування Wi-Fi")
     shot("11-no-wifi")
-    adb("shell", "svc", "wifi", "enable")
+    wifi()
     wait("з Wi-Fi повертається", lambda: "API готовий" in log(), 90)
 
     adb("root", check=False)
@@ -375,7 +396,7 @@ def update(server_id, phone_id):
     see("Wi-Fi та мобільний інтернет")
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     wait("нову версію встановлено", updated, 150)
-    adb("shell", "svc", "wifi", "enable")
+    wifi()
     wait("ядро піднялося після оновлення", lambda: "API готовий" in log(), 90)
     assert phone_id in log(), "після оновлення змінився ID пристрою"
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
@@ -388,6 +409,7 @@ def update(server_id, phone_id):
     time.sleep(10)
     adb("wait-for-device")
     wait("Android завантажився", lambda: adb("shell", "getprop", "sys.boot_completed", check=False).strip() == "1", 180)
+    wifi()
     wait("автозапуск після перезавантаження", lambda: "API готовий" in log(), 120)
 
 
