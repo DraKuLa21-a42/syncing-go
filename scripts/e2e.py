@@ -48,6 +48,45 @@ def wait(what, check, seconds=60):
     raise RuntimeError("не дочекався: " + what)
 
 
+def networks():
+    """Основна мережа Android і всі під'єднані: {номер: (вид, чи перевірено інтернет)}."""
+    dump = adb("shell", "dumpsys", "connectivity", check=False)
+    default = re.search(r"Active default network: (\w+)", dump)
+    found = {}
+    for number, info in re.findall(r"NetworkAgentInfo\s*\{\s*network\{(\d+)\}(.*)", dump):
+        kind = re.search(r"Transports: ([\w|]+)", info)
+        found.setdefault(number, (kind[1] if kind else "?", bool(re.search(r"\bVALIDATED\b", info))))
+    return default[1] if default else None, found
+
+
+def wifi():
+    """Вмикає Wi-Fi і чекає, доки він стане основною мережею Android.
+
+    Під'єднаного Wi-Fi замало: доки Android не перевірив на ньому інтернет,
+    основною лишається мобільна мережа, і застосунок правильно чекає.
+    """
+    adb("shell", "svc", "wifi", "enable")
+    retry, last = time.time() + 30, None
+
+    def ready():
+        nonlocal retry, last
+        default, found = networks()
+        if (default, found) != last:
+            last = default, found
+            print("Мережі: основна", default, found, flush=True)
+        if "WIFI" in found.get(default, ("",))[0]:
+            return True
+        if time.time() > retry:
+            print("Wi-Fi не став основною мережею, вмикаю його знову", flush=True)
+            adb("shell", "svc", "wifi", "disable")
+            time.sleep(2)
+            adb("shell", "svc", "wifi", "enable")
+            retry = time.time() + 30
+        return False
+
+    wait("Wi-Fi основна мережа емулятора", ready, 150)
+
+
 def log():
     return adb("logcat", "-d", "-s", "STClient")
 
@@ -215,6 +254,7 @@ def start():
     adb("shell", "appops", "set", "--uid", PKG, "MANAGE_EXTERNAL_STORAGE", "allow")
     adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow")
     adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
+    wifi()
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     wait("ядро працює", lambda: "API готовий" in log())
@@ -337,7 +377,7 @@ def sync(server_id, phone_id):
     tap("Папки")
     see("Очікування Wi-Fi")
     shot("11-no-wifi")
-    adb("shell", "svc", "wifi", "enable")
+    wifi()
     wait("з Wi-Fi повертається", lambda: "API готовий" in log(), 90)
 
     adb("root", check=False)
@@ -375,7 +415,7 @@ def update(server_id, phone_id):
     see("Wi-Fi та мобільний інтернет")
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     wait("нову версію встановлено", updated, 150)
-    adb("shell", "svc", "wifi", "enable")
+    wifi()
     wait("ядро піднялося після оновлення", lambda: "API готовий" in log(), 90)
     assert phone_id in log(), "після оновлення змінився ID пристрою"
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
@@ -388,6 +428,7 @@ def update(server_id, phone_id):
     time.sleep(10)
     adb("wait-for-device")
     wait("Android завантажився", lambda: adb("shell", "getprop", "sys.boot_completed", check=False).strip() == "1", 180)
+    wifi()
     wait("автозапуск після перезавантаження", lambda: "API готовий" in log(), 120)
 
 
@@ -400,6 +441,7 @@ except Exception as e:
     print(f"::error title=Тест {PART}::" + str(e).replace("\n", " "), flush=True)
     print([n.get("text") for n in nodes() if n.get("text")])
     shot("error")
+    print("Мережі:", networks())
     lines = adb("logcat", "-d", "-s", "STClient:*", "AndroidRuntime:*", check=False).splitlines()
     print("\n".join(lines[-120:]))
     sys.exit(1)
