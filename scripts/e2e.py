@@ -48,24 +48,43 @@ def wait(what, check, seconds=60):
     raise RuntimeError("не дочекався: " + what)
 
 
-def wifi():
-    """Вмикає Wi-Fi і чекає на з'єднання: емулятор іноді довго лишається на мобільній мережі."""
-    adb("shell", "svc", "wifi", "enable")
-    retry = time.time() + 25
+def networks():
+    """Основна мережа Android і всі під'єднані: {номер: (вид, чи перевірено інтернет)}."""
+    dump = adb("shell", "dumpsys", "connectivity", check=False)
+    default = re.search(r"Active default network: (\w+)", dump)
+    found = {}
+    for number, info in re.findall(r"NetworkAgentInfo\s*\{\s*network\{(\d+)\}(.*)", dump):
+        kind = re.search(r"Transports: ([\w|]+)", info)
+        found.setdefault(number, (kind[1] if kind else "?", bool(re.search(r"\bVALIDATED\b", info))))
+    return default[1] if default else None, found
 
-    def connected():
-        nonlocal retry
-        if "Wifi is connected to" in adb("shell", "cmd", "wifi", "status", check=False):
+
+def wifi():
+    """Вмикає Wi-Fi і чекає, доки він стане основною мережею Android.
+
+    Під'єднаного Wi-Fi замало: доки Android не перевірив на ньому інтернет,
+    основною лишається мобільна мережа, і застосунок правильно чекає.
+    """
+    adb("shell", "svc", "wifi", "enable")
+    retry, last = time.time() + 30, None
+
+    def ready():
+        nonlocal retry, last
+        default, found = networks()
+        if (default, found) != last:
+            last = default, found
+            print("Мережі: основна", default, found, flush=True)
+        if "WIFI" in found.get(default, ("",))[0]:
             return True
         if time.time() > retry:
-            print("Емулятор не під'єднався до Wi-Fi, вмикаю його знову", flush=True)
+            print("Wi-Fi не став основною мережею, вмикаю його знову", flush=True)
             adb("shell", "svc", "wifi", "disable")
             time.sleep(2)
             adb("shell", "svc", "wifi", "enable")
-            retry = time.time() + 25
+            retry = time.time() + 30
         return False
 
-    wait("емулятор у Wi-Fi", connected, 120)
+    wait("Wi-Fi основна мережа емулятора", ready, 150)
 
 
 def log():
@@ -422,6 +441,7 @@ except Exception as e:
     print(f"::error title=Тест {PART}::" + str(e).replace("\n", " "), flush=True)
     print([n.get("text") for n in nodes() if n.get("text")])
     shot("error")
+    print("Мережі:", networks())
     lines = adb("logcat", "-d", "-s", "STClient:*", "AndroidRuntime:*", check=False).splitlines()
     print("\n".join(lines[-120:]))
     sys.exit(1)
