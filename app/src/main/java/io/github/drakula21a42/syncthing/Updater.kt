@@ -246,6 +246,7 @@ object Updater {
                 .setContentText("Торкніться, щоб оновити")
                 .setContentIntent(intent)
                 .setAutoCancel(true)
+                .setGroup(CHANNEL)
                 .build(),
         )
     }

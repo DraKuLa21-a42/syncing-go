@@ -5,12 +5,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -18,11 +22,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -36,6 +45,8 @@ class CoreService : Service() {
     @Volatile private var process: Process? = null
     @Volatile private var stopping = false
     @Volatile private var expectedExit = false
+    private val meter = TransferMeter()
+    @Volatile private var shown = idleStatus(CoreState.Starting)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,14 +74,59 @@ class CoreService : Service() {
             supervisor = scope.launch { supervise() }
             scope.launch { Updater.watch(this@CoreService) }
             scope.launch {
-                Core.state.map(::describe).distinctUntilChanged().collect {
-                    if (!stopping) {
-                        getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(it))
-                    }
-                }
+                combine(Core.state, screenOn()) { state, visible -> state to visible }
+                    .distinctUntilChanged()
+                    .collectLatest { (state, visible) -> report(state, visible) }
             }
         }
         return START_STICKY
+    }
+
+    /** Тримає сповіщення актуальним. З вимкненим екраном його не видно, тому ядро не опитуємо. */
+    private suspend fun report(state: CoreState, visible: Boolean) {
+        if (state !is CoreState.Running) {
+            meter.reset()
+            show(idleStatus(state))
+            return
+        }
+        val api = Core.api(this)
+        do {
+            val status = runCatching {
+                val data = api.snapshot(state.myId)
+                val transfers = data.folders.mapNotNull { it.transfer }
+                val pace = if (transfers.isNotEmpty()) {
+                    meter.update(
+                        transfers.sumOf { it.bytes }, api.traffic(), SystemClock.elapsedRealtime(),
+                        transfers.maxOf { it.peers },
+                    )
+                } else {
+                    meter.reset()
+                    null
+                }
+                syncStatus(state, data, pace)
+            }.onFailure { Log.w(Core.TAG, "не вдалося оновити сповіщення", it) }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            if (status != null) show(status)
+            delay(if (status?.busy == true) 2_000 else 10_000)
+        } while (visible)
+    }
+
+    private fun show(status: SyncStatus) {
+        if (stopping || status == shown) return
+        shown = status
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(status))
+    }
+
+    private fun screenOn(): Flow<Boolean> = callbackFlow {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                trySend(intent.action == Intent.ACTION_SCREEN_ON)
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
+        registerReceiver(receiver, filter)
+        trySend(getSystemService(PowerManager::class.java).isInteractive)
+        awaitClose { unregisterReceiver(receiver) }
     }
 
     private suspend fun supervise() {
@@ -181,7 +237,7 @@ class CoreService : Service() {
 
     /** Android 12+ може заборонити перехід на передній план, якщо службу підняла сама система. */
     private fun enterForeground(): Boolean = runCatching {
-        val notification = notification(describe(Core.state.value))
+        val notification = notification(shown)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -189,23 +245,28 @@ class CoreService : Service() {
         }
     }.onFailure { Log.w(Core.TAG, "служба не може працювати у фоні", it) }.isSuccess
 
-    private fun notification(text: String): Notification {
+    private fun notification(status: SyncStatus): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_sync)
-            .setContentTitle(text)
+            .setContentTitle(status.title)
+            .setContentText(status.text)
             .setContentIntent(open)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            // Без власної групи Android складає його разом зі сповіщенням про оновлення й ховає смугу прогресу.
+            .setGroup(CHANNEL)
+            .apply {
+                if (status.busy) setProgress(100, status.percent ?: 0, status.percent == null)
+                if (status.lines.isNotEmpty()) {
+                    style = Notification.BigTextStyle()
+                        .bigText((listOf(status.text) + status.lines).joinToString("\n"))
+                }
+            }
             .build()
-    }
-
-    private fun describe(state: CoreState) = when (state) {
-        is CoreState.Waiting -> if (state.blocker == Blocker.WIFI) "Очікування Wi-Fi" else "Очікування заряджання"
-        is CoreState.Failed -> "Синхронізація перезапускається"
-        is CoreState.Running -> "Синхронізацію ввімкнено"
-        CoreState.Starting, CoreState.Stopped -> "Запуск синхронізації"
     }
 
     companion object {

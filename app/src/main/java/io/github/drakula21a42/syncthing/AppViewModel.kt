@@ -8,7 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import java.time.Instant
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -16,16 +15,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-data class DeviceView(val device: Device, val connection: Connection?, val lastSeen: Instant?)
-
-data class Snapshot(
-    val me: Device,
-    val folders: List<FolderSummary>,
-    val devices: List<DeviceView>,
-    val pendingDevices: List<PendingDevice>,
-    val pendingFolders: List<PendingFolder>,
-)
 
 /** Чернетка папки, поки користувач її додає. */
 data class FolderDraft(
@@ -90,36 +79,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             snapshot = null
             return
         }
-        withContext(Dispatchers.IO) { runCatching { load(state.myId) } }
+        withContext(Dispatchers.IO) { runCatching { api.snapshot(state.myId) } }
             .onSuccess { snapshot = it }
             .onFailure { Log.w(Core.TAG, "не вдалося прочитати стан", it) }
-    }
-
-    private fun load(myId: String): Snapshot {
-        val (mine, others) = api.devices().partition { it.id == myId }
-        val connections = api.connections()
-        val seen = api.lastSeen()
-        val folders = api.folders().map { folder ->
-            val status = if (folder.paused) null else runCatching { api.folderStatus(folder.id) }.getOrNull()
-            val remotes = others.filter { it.id in folder.deviceIds }.map { device ->
-                val connected = connections[device.id]?.connected == true
-                val completion = if (folder.paused || !connected) {
-                    null
-                } else {
-                    runCatching { api.completion(folder.id, device.id) }.getOrNull()
-                }
-                Remote(device, connected, completion)
-            }
-            summarize(folder, status, remotes)
-        }
-        return Snapshot(
-            me = mine.first(),
-            folders = folders.sortedBy { it.folder.label.lowercase() },
-            devices = others.map { DeviceView(it, connections[it.id], seen[it.id]) }
-                .sortedBy { it.device.name.lowercase() },
-            pendingDevices = api.pendingDevices(),
-            pendingFolders = api.pendingFolders(),
-        )
     }
 
     /** Виконує дію в ядрі, показує помилку, якщо вона сталася, і одразу оновлює екран. */

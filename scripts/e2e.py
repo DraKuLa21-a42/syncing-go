@@ -47,6 +47,23 @@ def log():
     return adb("logcat", "-d", "-s", "STClient")
 
 
+def notification():
+    """Заголовок, текст і прогрес постійного сповіщення служби."""
+    dump = adb("shell", "dumpsys", "notification", "--noredact")
+    text = ""
+    for record in dump.split("NotificationRecord(")[1:]:
+        if f"pkg={PKG} " in record and "id=1 " in record:
+            text = " | ".join(re.findall(r"android\.(?:title|text|bigText|progress)=\w+ \((.*?)\)\n", record, re.S))
+            break
+    if text != notification.last:
+        print("Сповіщення:", text.replace("\n", " / "), flush=True)
+        notification.last = text
+    return text
+
+
+notification.last = None
+
+
 def nodes():
     adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
     text = adb("shell", "cat", "/sdcard/ui.xml", check=False)
@@ -227,6 +244,22 @@ def main():
     adb("shell", "echo new > /sdcard/Pictures/Viber/new.jpg")
     wait("нове фото надіслано саме", lambda: "new.jpg" in received(), 90)
 
+    # Прогрес у сповіщенні: сповільнюємо приймання, щоб передавання тривало достатньо довго.
+    seen = lambda text: text in notification()
+    wait("у сповіщенні стан спокою", lambda: seen("Усе синхронізовано") and re.search(r"\d+ файл", notification()), 60)
+    api("PATCH", "/rest/config/options", {"maxRecvKbps": 1500, "limitBandwidthInLan": True})
+    adb("shell", "dd if=/dev/urandom of=/sdcard/Pictures/Viber/big.bin bs=1048576 count=60")
+    progress = r"Надсилання · [1-9]\d?%"
+    wait("у сповіщенні відсоток, залишок і швидкість",
+         lambda: re.search(progress, notification()) and re.search(r"Залишилося .+ МБ · .+Б/с", notification()), 120)
+    adb("shell", "cmd", "statusbar", "expand-notifications")
+    time.sleep(3)
+    shot("7a-progress")
+    adb("shell", "cmd", "statusbar", "collapse")
+    api("PATCH", "/rest/config/options", {"maxRecvKbps": 0, "limitBandwidthInLan": False})
+    wait("великий файл на сервері", lambda: "big.bin" in received(), 120)
+    wait("після передавання знову спокій", lambda: seen("Усе синхронізовано"), 60)
+
     tap("WhatsApp медіа")
     tap("Перевірити")
     time.sleep(5)
@@ -262,6 +295,7 @@ def main():
     adb("logcat", "-c")
     adb("shell", "svc", "wifi", "disable")
     wait("без Wi-Fi синхронізація чекає", lambda: "чекаю: WIFI" in log(), 60)
+    wait("у сповіщенні очікування Wi-Fi", lambda: seen("Очікування Wi-Fi"), 20)
     tap("Папки")
     see("Очікування Wi-Fi")
     shot("11-no-wifi")
@@ -323,7 +357,8 @@ except Exception as e:
     print("ПОМИЛКА:", e)
     print([n.get("text") for n in nodes() if n.get("text")])
     shot("error")
-    print(adb("logcat", "-d", "-t", "120", "-s", "STClient:*", "AndroidRuntime:*", check=False))
+    lines = adb("logcat", "-d", "-s", "STClient:*", "AndroidRuntime:*", check=False).splitlines()
+    print("\n".join(lines[-120:]))
     sys.exit(1)
 finally:
     if server:

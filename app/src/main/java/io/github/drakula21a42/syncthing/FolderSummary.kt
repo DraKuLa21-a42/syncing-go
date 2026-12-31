@@ -6,6 +6,9 @@ enum class Tone { OK, ACTIVE, WAIT, ERROR }
 
 data class Remote(val device: Device, val connected: Boolean, val completion: Completion?)
 
+/** Що саме зараз передається і скільки ще лишилося. */
+data class Transfer(val sending: Boolean, val bytes: Long, val items: Int, val peers: Int = 1)
+
 /** Стан папки людською мовою: і на телефоні, і на пристроях, з якими вона спільна. */
 data class FolderSummary(
     val folder: Folder,
@@ -14,11 +17,12 @@ data class FolderSummary(
     val text: String,
     val tone: Tone,
     val progress: Float? = null,
+    val transfer: Transfer? = null,
 )
 
 fun summarize(folder: Folder, status: FolderStatus?, remotes: List<Remote>): FolderSummary {
-    fun result(text: String, tone: Tone, progress: Float? = null) =
-        FolderSummary(folder, status, remotes, text, tone, progress)
+    fun result(text: String, tone: Tone, progress: Float? = null, transfer: Transfer? = null) =
+        FolderSummary(folder, status, remotes, text, tone, progress, transfer)
 
     if (folder.paused) return result("Призупинено", Tone.WAIT)
     if (status == null) return result("Отримання стану", Tone.WAIT)
@@ -27,7 +31,10 @@ fun summarize(folder: Folder, status: FolderStatus?, remotes: List<Remote>): Fol
         "scanning", "scan-waiting", "starting" -> return result("Перевірка файлів", Tone.ACTIVE)
         "syncing", "sync-preparing", "sync-waiting" -> {
             val done = if (status.globalBytes > 0) 1f - status.needBytes.toFloat() / status.globalBytes else null
-            return result("Отримання, залишилося ${formatBytes(status.needBytes)}", Tone.ACTIVE, done?.coerceIn(0f, 1f))
+            return result(
+                "Отримання, залишилося ${formatBytes(status.needBytes)}", Tone.ACTIVE, done?.coerceIn(0f, 1f),
+                Transfer(sending = false, status.needBytes, status.needItems),
+            )
         }
     }
     if (status.fileErrors > 0) {
@@ -46,10 +53,14 @@ fun summarize(folder: Folder, status: FolderStatus?, remotes: List<Remote>): Fol
     if (accepted.isEmpty()) {
         return result("Очікує підтвердження: ${online.joinToString { it.device.name }}", Tone.WAIT)
     }
-    val behind = accepted.mapNotNull { it.completion }.filter { it.needItems > 0 }.minByOrNull { it.percent }
+    val receivers = accepted.mapNotNull { it.completion }.filter { it.needItems > 0 }
+    val behind = receivers.minByOrNull { it.percent }
     if (behind != null) {
         val left = if (behind.needBytes > 0) formatBytes(behind.needBytes) else files(behind.needItems)
-        return result("Надсилання, залишилося $left", Tone.ACTIVE, (behind.percent / 100).toFloat().coerceIn(0f, 1f))
+        return result(
+            "Надсилання, залишилося $left", Tone.ACTIVE, (behind.percent / 100).toFloat().coerceIn(0f, 1f),
+            Transfer(sending = true, behind.needBytes, behind.needItems, receivers.size),
+        )
     }
     if (folder.type != FolderType.SEND_ONLY && status.needItems > 0) {
         return result("Очікує ${files(status.needItems)} з інших пристроїв", Tone.WAIT)
