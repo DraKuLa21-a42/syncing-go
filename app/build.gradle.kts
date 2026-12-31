@@ -9,6 +9,8 @@ val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
 // Номер репозиторію замість назви: він не змінюється після перейменування.
 val updateUrl = findProperty("updateUrl") as String?
     ?: "https://api.github.com/repositories/1516912398/releases/latest"
+// Як часто перевіряти умови для встановлення. Тест скорочує паузу, щоб не чекати хвилинами.
+val updateTickMs = (findProperty("updateTickMs") as String? ?: "60000").toLong()
 val keystorePath: String? = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
 
 android {
@@ -22,6 +24,7 @@ android {
         versionCode = buildNumber
         versionName = "0.3.$buildNumber"
         buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
+        buildConfigField("long", "UPDATE_TICK_MS", "${updateTickMs}L")
         manifestPlaceholders["cleartext"] = updateUrl.startsWith("http://")
         // Телефонам потрібен лише arm64; x86_64 збирається для перевірки в емуляторі.
         ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
