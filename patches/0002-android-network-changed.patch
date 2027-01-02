@@ -1,0 +1,200 @@
+diff --git a/lib/api/api.go b/lib/api/api.go
+index f484277..b5834c8 100644
+--- a/lib/api/api.go
++++ b/lib/api/api.go
+@@ -294,6 +294,7 @@ func (s *service) Serve(ctx context.Context) error {
+ 	restMux.HandlerFunc(http.MethodPost, "/rest/folder/versions", s.postFolderVersionsRestore)   // folder <body>
+ 	restMux.HandlerFunc(http.MethodPost, "/rest/system/error", s.postSystemError)                // <body>
+ 	restMux.HandlerFunc(http.MethodPost, "/rest/system/error/clear", s.postSystemErrorClear)     // -
++	restMux.HandlerFunc(http.MethodPost, "/rest/system/network-changed", s.postNetworkChanged)   // -
+ 	restMux.HandlerFunc(http.MethodPost, "/rest/system/ping", s.restPing)                        // -
+ 	restMux.HandlerFunc(http.MethodPost, "/rest/system/reset", s.postSystemReset)                // [folder]
+ 	restMux.HandlerFunc(http.MethodPost, "/rest/system/restart", s.postSystemRestart)            // -
+@@ -1502,6 +1503,17 @@ func (s *service) postSystemUpgrade(w http.ResponseWriter, _ *http.Request) {
+ 	}
+ }
+ 
++// postNetworkChanged is called by the Android app, which the system notifies
++// about network changes. The core itself can't observe them there.
++func (s *service) postNetworkChanged(w http.ResponseWriter, _ *http.Request) {
++	for _, svc := range []any{s.discoverer, s.connectionsService} {
++		if n, ok := svc.(interface{ NetworkChanged() }); ok {
++			n.NetworkChanged()
++		}
++	}
++	s.flushResponse(`{"ok": "redialing"}`, w)
++}
++
+ func (s *service) makeDevicePauseHandler(paused bool) http.HandlerFunc {
+ 	return func(w http.ResponseWriter, r *http.Request) {
+ 		qs := r.URL.Query()
+diff --git a/lib/connections/service.go b/lib/connections/service.go
+index cd0dd70..7463106 100644
+--- a/lib/connections/service.go
++++ b/lib/connections/service.go
+@@ -73,6 +73,9 @@ var (
+ 
+ 	// A connection is being closed to make space for better ones
+ 	errReplacingConnection = errors.New("replacing connection")
++
++	// The network path changed underneath the connection
++	errNetworkChanged = errors.New("network changed")
+ )
+ 
+ const (
+@@ -179,6 +182,10 @@ type service struct {
+ 	dialNowDevices    map[protocol.DeviceID]struct{}
+ 	dialNowDevicesMut sync.Mutex
+ 
++	networkChanged chan struct{}
++	dialCancel     context.CancelFunc // aborts the dial round in progress, if any
++	dialCancelMut  sync.Mutex
++
+ 	listenersMut   sync.RWMutex
+ 	listeners      map[string]genericListener
+ 	listenerTokens map[string]suture.ServiceToken
+@@ -208,6 +215,7 @@ func NewService(cfg config.Wrapper, myID protocol.DeviceID, mdl Model, tlsCfg *t
+ 
+ 		dialNow:        make(chan struct{}, 1),
+ 		dialNowDevices: make(map[protocol.DeviceID]struct{}),
++		networkChanged: make(chan struct{}, 1),
+ 
+ 		listeners:      make(map[string]genericListener),
+ 		listenerTokens: make(map[string]suture.ServiceToken),
+@@ -469,7 +477,12 @@ func (s *service) connect(ctx context.Context) error {
+ 		now := time.Now()
+ 
+ 		// Attempt to dial all devices that are unconnected or can be connection-upgraded
+-		s.dialDevices(ctx, now, cfg, bestDialerPriority, nextDialAt, isInitialRampup)
++		dialCtx, dialCancel := context.WithCancel(ctx)
++		s.dialCancelMut.Lock()
++		s.dialCancel = dialCancel
++		s.dialCancelMut.Unlock()
++		s.dialDevices(dialCtx, now, cfg, bestDialerPriority, nextDialAt, isInitialRampup)
++		dialCancel()
+ 
+ 		var sleep time.Duration
+ 		if isInitialRampup {
+@@ -504,6 +517,12 @@ func (s *service) connect(ctx context.Context) error {
+ 			s.dialNowDevices = make(map[protocol.DeviceID]struct{})
+ 			s.dialNowDevicesMut.Unlock()
+ 			timeout.Stop()
++		case <-s.networkChanged:
++			// Earlier failures say nothing about the new network, so start
++			// over as if we had just been launched.
++			nextDialAt = make(nextDialRegistry)
++			initialRampup = time.Second
++			timeout.Stop()
+ 		case <-timeout.C:
+ 		case <-ctx.Done():
+ 			return ctx.Err()
+@@ -511,6 +530,23 @@ func (s *service) connect(ctx context.Context) error {
+ 	}
+ }
+ 
++// NetworkChanged drops connections made over the previous network and
++// immediately starts looking for the devices again.
++func (s *service) NetworkChanged() {
++	s.closeAllConnections(errNetworkChanged)
++	select {
++	case s.networkChanged <- struct{}{}:
++	default:
++	}
++	// Dials in progress are using the previous network; don't wait for them
++	// to time out.
++	s.dialCancelMut.Lock()
++	if s.dialCancel != nil {
++		s.dialCancel()
++	}
++	s.dialCancelMut.Unlock()
++}
++
+ func (s *service) bestDialerPriority(cfg config.Configuration) int {
+ 	bestDialerPriority := worstDialerPriority
+ 	for _, df := range dialers {
+@@ -1372,6 +1408,16 @@ func (c *deviceConnectionTracker) accountRemovedConnection(conn protocol.Connect
+ 	l.Debugf("Removed connection for %s (now %d)", d.Short(), c.connections[d])
+ }
+ 
++func (c *deviceConnectionTracker) closeAllConnections(err error) {
++	c.connectionsMut.Lock()
++	defer c.connectionsMut.Unlock()
++	for _, conns := range c.connections {
++		for _, conn := range conns {
++			go conn.Close(err)
++		}
++	}
++}
++
+ func (c *deviceConnectionTracker) numConnectionsForDevice(d protocol.DeviceID) int {
+ 	c.connectionsMut.Lock()
+ 	defer c.connectionsMut.Unlock()
+diff --git a/lib/discover/local.go b/lib/discover/local.go
+index 585bcae..d87a182 100644
+--- a/lib/discover/local.go
++++ b/lib/discover/local.go
+@@ -45,6 +45,7 @@ type localClient struct {
+ 	localBcastStart time.Time
+ 	localBcastTick  <-chan time.Time
+ 	forcedBcastTick chan time.Time
++	networkChanged  chan struct{}
+ }
+ 
+ const (
+@@ -62,6 +63,7 @@ func NewLocal(id protocol.DeviceID, addr string, addrList AddressLister, evLogge
+ 		evLogger:        evLogger,
+ 		localBcastTick:  time.NewTicker(BroadcastInterval).C,
+ 		forcedBcastTick: make(chan time.Time),
++		networkChanged:  make(chan struct{}, 1),
+ 		localBcastStart: time.Now(),
+ 		cache:           newCache(),
+ 	}
+@@ -157,12 +159,25 @@ func (c *localClient) sendLocalAnnouncements(ctx context.Context) error {
+ 		select {
+ 		case <-c.localBcastTick:
+ 		case <-c.forcedBcastTick:
++		case <-c.networkChanged:
++			// A new instance ID makes other devices answer right away
++			// instead of at their next regular announcement.
++			instanceID = rand.Int63()
+ 		case <-ctx.Done():
+ 			return ctx.Err()
+ 		}
+ 	}
+ }
+ 
++// NetworkChanged announces us on the new network without waiting for the next
++// regular announcement.
++func (c *localClient) NetworkChanged() {
++	select {
++	case c.networkChanged <- struct{}{}:
++	default:
++	}
++}
++
+ func (c *localClient) recvAnnouncements(ctx context.Context) error {
+ 	b := c.beacon
+ 	warnedAbout := make(map[string]bool)
+diff --git a/lib/discover/manager.go b/lib/discover/manager.go
+index 167f8f1..a9fd7c0 100644
+--- a/lib/discover/manager.go
++++ b/lib/discover/manager.go
+@@ -122,6 +122,18 @@ func (m *manager) Lookup(ctx context.Context, deviceID protocol.DeviceID) (addre
+ 	return addresses, nil
+ }
+ 
++// NetworkChanged tells the discovery mechanisms that care about it that we may
++// now be on another network.
++func (m *manager) NetworkChanged() {
++	m.mut.RLock()
++	defer m.mut.RUnlock()
++	for _, finder := range m.finders {
++		if f, ok := finder.Finder.(interface{ NetworkChanged() }); ok {
++			f.NetworkChanged()
++		}
++	}
++}
++
+ func (*manager) String() string {
+ 	return "discovery cache"
+ }

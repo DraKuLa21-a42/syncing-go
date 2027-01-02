@@ -80,6 +80,8 @@ jobs:
           test=(-Pabi=x86_64 -PupdateUrl=http://10.0.2.2:8099/latest.json -PupdateTickMs=10000 -x lintVitalRelease)
           build x86_64 "${test[@]}"
           BUILD_NUMBER=999999 build update "${test[@]}"
+          ./gradlew :testvpn:assembleDebug
+          cp testvpn/build/outputs/apk/debug/testvpn-debug.apk out/testvpn.apk
           ls -l out
           unzip -l out/arm64-v8a.apk | grep '\.so$'
       - name: Справжній ключ лише в APK для телефона
@@ -129,7 +131,7 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: PYTHONPATH="$RUNNER_TEMP/python" python3 scripts/e2e.py ${{ matrix.part }} out/x86_64.apk out/update.apk "$RUNNER_TEMP/syncthing/syncthing"
+          script: PYTHONPATH="$RUNNER_TEMP/python" python3 scripts/e2e.py ${{ matrix.part }} out/x86_64.apk out/update.apk "$RUNNER_TEMP/syncthing/syncthing" out/testvpn.apk
 
   release:
     needs: [build, test]

@@ -5,15 +5,16 @@
 папки месенджерів, дочекатися файлів на «сервері».
 
 Дві незалежні частини виконуються паралельно на окремих емуляторах:
-  sync    додавання пристрою, папки, сповіщення, умови роботи, збій ядра;
+  sync    додавання пристрою, папки, сповіщення, VPN, умови роботи, збій ядра;
   update  оновлення із застосунку та автозапуск після перезавантаження.
 """
 import base64, functools, hashlib, http.server, io, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, unicodedata
 import xml.etree.ElementTree as ET
 from PIL import Image
 
-PART, APK, UPDATE, SERVER = sys.argv[1:5]
+PART, APK, UPDATE, SERVER, VPN = sys.argv[1:6]
 PKG = "io.github.drakula21a42.syncthing"
+VPN_PKG = "io.github.drakula21a42.testvpn"
 HOME = tempfile.mkdtemp()
 server = None
 FILES = {
@@ -85,6 +86,13 @@ def wifi():
         return False
 
     wait("Wi-Fi основна мережа емулятора", ready, 150)
+
+
+def vpn(on):
+    """Вмикає або вимикає порожній VPN, який забирає весь трафік телефона."""
+    adb("shell", "am", "start", "-W", "-n", VPN_PKG + "/.SwitchActivity", "--ez", "on", str(on).lower())
+    active = lambda: any("VPN" in kind for kind, _ in networks()[1].values())
+    wait("VPN увімкнено" if on else "VPN вимкнено", lambda: active() == on, 20)
 
 
 def log():
@@ -364,6 +372,19 @@ def sync(server_id, phone_id):
     tap("Вибрати «Docs»")
     tap("Додати папку")
     wait("файл із сервера на телефоні", lambda: "hi" in adb("shell", "cat /sdcard/Docs/hello.txt", check=False), 90)
+
+    # Після вимкнення VPN сервер має знайтися одразу, а не за розкладом спроб ядра (до хвилини).
+    adb("install", "-r", VPN)
+    adb("shell", "appops", "set", VPN_PKG, "ACTIVATE_VPN", "allow")
+    tap("Пристрої")
+    see("У мережі", 30, exact=True)
+    vpn(True)
+    see("Не в мережі", 40)
+    shot("9a-vpn")
+    vpn(False)
+    started = time.time()
+    see("У мережі", 25, exact=True)
+    print(f"Зв'язок після VPN повернувся за {time.time() - started:.0f} с", flush=True)
 
     tap("Налаштування")
     see("Лише через Wi-Fi")
