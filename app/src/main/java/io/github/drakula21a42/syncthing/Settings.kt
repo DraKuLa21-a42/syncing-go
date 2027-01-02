@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 
 class Toggle(private val prefs: SharedPreferences, private val key: String, default: Boolean) {
     private val state = MutableStateFlow(prefs.getBoolean(key, default))
@@ -83,6 +85,24 @@ object Conditions {
             blocker.takeUnless { forced }
         }.distinctUntilChanged()
     }
+
+    /** Нова основна мережа застосунку: інший Wi-Fi, мобільний інтернет, увімкнений чи вимкнений VPN. */
+    fun networkChanges(context: Context): Flow<Network> = callbackFlow<Network?> {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                trySend(network)
+            }
+
+            override fun onLost(network: Network) {
+                trySend(null)
+            }
+        }
+        // Мережа, яка вже є, не зміна: нижче її пропускає drop(1).
+        trySend(manager.activeNetwork)
+        manager.registerDefaultNetworkCallback(callback)
+        awaitClose { manager.unregisterNetworkCallback(callback) }
+    }.distinctUntilChanged().drop(1).filterNotNull()
 
     private fun onWifi(context: Context): Flow<Boolean> = callbackFlow {
         val manager = context.getSystemService(ConnectivityManager::class.java)

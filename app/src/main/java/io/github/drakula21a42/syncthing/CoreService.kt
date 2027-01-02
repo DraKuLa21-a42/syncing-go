@@ -73,6 +73,7 @@ class CoreService : Service() {
         if (supervisor == null) {
             supervisor = scope.launch { supervise() }
             scope.launch { Updater.watch(this@CoreService) }
+            scope.launch { Conditions.networkChanges(this@CoreService).collect { reconnect() } }
             scope.launch {
                 combine(Core.state, screenOn()) { state, visible -> state to visible }
                     .distinctUntilChanged()
@@ -191,6 +192,15 @@ class CoreService : Service() {
             watcher.cancel()
             process = null
         }
+    }
+
+    /** Саме ядро зміни мережі не помічає: без підказки воно повторює спроби лише раз на хвилину. */
+    private fun reconnect() {
+        // Ядро, яке ще запускається, і так шукатиме пристрої вже в новій мережі.
+        if (Core.state.value !is CoreState.Running) return
+        Log.i(Core.TAG, "мережа змінилася, шукаю пристрої знову")
+        runCatching { Core.api(this).networkChanged() }
+            .onFailure { Log.w(Core.TAG, "ядро не дізналося про зміну мережі", it) }
     }
 
     private suspend fun awaitApi() {

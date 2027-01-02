@@ -68,6 +68,11 @@ class CoreApi(private val socketFile: File, private val apiKey: String) {
         request("POST", "/rest/system/shutdown")
     }
 
+    /** Ядро кидає з'єднання через стару мережу й одразу шукає пристрої в новій. */
+    fun networkChanged() {
+        request("POST", "/rest/system/network-changed")
+    }
+
     fun urAccepted(): Int = get("/rest/config/options").optInt("urAccepted")
 
     fun disableReporting() {

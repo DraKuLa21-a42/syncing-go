@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "syncing-go"
 include(":app")
+include(":testvpn")
